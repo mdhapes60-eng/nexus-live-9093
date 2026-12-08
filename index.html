@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>মন ভালো করার জাদুকরী অ্যাপ - Dark Nexus AI</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        body {
+            background: linear-gradient(135deg, #1e3c72, #2a5298);
+            color: #fff;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            overflow-x: hidden;
+        }
+        .container {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 30px;
+            border-radius: 20px;
+            text-align: center;
+            max-width: 400px;
+            width: 100%;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+        h1 {
+            font-size: 24px;
+            margin-bottom: 10px;
+            color: #ffeb3b;
+        }
+        p.subtitle {
+            font-size: 14px;
+            margin-bottom: 20px;
+            color: #e0e0e0;
+        }
+        .quote-box {
+            background: rgba(0, 0, 0, 0.2);
+            padding: 15px;
+            border-radius: 10px;
+            min-height: 80px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+            margin-bottom: 20px;
+            border-left: 4px solid #ffeb3b;
+        }
+        .btn {
+            background: #ff4081;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 25px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: 0.3s;
+            width: 100%;
+            margin-top: 10px;
+            box-shadow: 0 4px 15px rgba(255, 64, 129, 0.4);
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+        .btn-sound {
+            background: #00bcd4;
+            box-shadow: 0 4px 15px rgba(0, 188, 212, 0.4);
+        }
+        .bubble-container {
+            margin-top: 20px;
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+        }
+        .bubble {
+            width: 50px;
+            height: 50px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: 0.2s;
+            border: 2px solid rgba(255,255,255,0.5);
+        }
+        .bubble:active {
+            transform: scale(0.8);
+            background: rgba(255, 235, 59, 0.6);
+        }
+        .footer {
+            margin-top: 20px;
+            font-size: 11px;
+            color: #aaa;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>✨ মন ভালো করার কর্নার ✨</h1>
+        <p class="subtitle">একটি ছোট প্রচেষ্টা, আপনার মুখে হাসি ফোটাতে!</p>
+
+        <div class="quote-box" id="quoteDisplay">
+            "সব অন্ধকার রাতের পরেই একটি সুন্দর সকাল আসে। আপনার দিনও ভালো হবে ইনশাআল্লাহ!"
+        </div>
+
+        <button class="btn" onclick="getNewQuote()">💡 আরেকটি অনুপ্রেরণা নিন</button>
+        <button class="btn btn-sound" onclick="toggleRainSound()">🌧️ বৃষ্টির শব্দ শুনুন (Relax)</button>
+
+        <p style="margin-top: 20px; font-size: 13px;">স্ট্রেস কমাতে নিচের বুদবুদগুলো ফাটান:</p>
+        <div class="bubble-container">
+            <div class="bubble" onclick="popBubble()">pop</div>
+            <div class="bubble" onclick="popBubble()">pop</div>
+            <div class="bubble" onclick="popBubble()">pop</div>
+            <div class="bubble" onclick="popBubble()">pop</div>
+        </div>
+
+        <div class="footer">Created with ❤️ by Dark Nexus AI (Owner: নাঈম ভাই)</div>
+    </div>
+
+    <script>
+        // Web Audio API Sound Generator for Pop and Rain/Relax
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playPopSound() {
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.1);
+            
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        let isPlayingRain = false;
+        let rainInterval;
+
+        function toggleRainSound() {
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            
+            if (!isPlayingRain) {
+                isPlayingRain = true;
+                document.querySelector('.btn-sound').innerText = "⏹️ বৃষ্টির শব্দ বন্ধ করুন";
+                
+                // White noise generator for rain effect
+                rainInterval = setInterval(() => {
+                    const bufferSize = audioCtx.sampleRate * 0.5;
+                    const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                    const output = buffer.getChannelData(0);
+                    for (let i = 0; i < bufferSize; i++) {
+                        output[i] = Math.random() * 2 - 1;
+                    }
+
+                    const whiteNoise = audioCtx.createBufferSource();
+                    whiteNoise.buffer = buffer;
+
+                    const filter = audioCtx.createBiquadFilter();
+                    filter.type = 'lowpass';
+                    filter.frequency.value = 800;
+
+                    const gain = audioCtx.createGain();
+                    gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+
+                    whiteNoise.connect(filter);
+                    filter.connect(gain);
+                    gain.connect(audioCtx.destination);
+
+                    whiteNoise.start();
+                }, 500);
+
+            } else {
+                isPlayingRain = false;
+                clearInterval(rainInterval);
+                document.querySelector('.btn-sound').innerText = "🌧️ বৃষ্টির শব্দ শুনুন (Relax)";
+            }
+        }
+
+        const quotes = [
+            "পরাজিত তো সেই হয়, যে চেষ্টা করা ছেড়ে দেয়। আপনি পারবেন!",
+            "জীবনের প্রতিটি দিন হয়তো সমান যায় না, কিন্তু প্রতিটি দিন নতুন কিছু শেখায়।",
+            "হাসি হলো সবচেয়ে সুন্দর মেকআপ। একটু হেসে ফেলুন তো দেখি! 😊",
+            "আপনার ভেতরের শক্তি আপনার ধারণার চেয়েও অনেক বেশি শক্তিশালী।",
+            "মন খারাপ মানেই জীবন শেষ নয়, এটি একটু বিরতি নেওয়ার সময়।"
+        ];
+
+        function getNewQuote() {
+            playPopSound();
+            const randomIndex = Math.floor(Math.random() * quotes.length);
+            document.getElementById('quoteDisplay').innerText = `"${quotes[randomIndex]}"`;
+        }
+
+        function popBubble() {
+            playPopSound();
+            event.target.style.transform = "scale(0)";
+            setTimeout(() => {
+                event.target.style.transform = "scale(1)";
+            }, 300);
+        }
+    </script>
+</body>
+</html>
