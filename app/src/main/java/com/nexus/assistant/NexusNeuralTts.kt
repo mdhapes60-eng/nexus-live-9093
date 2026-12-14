@@ -24,8 +24,8 @@ object NexusNeuralTts {
                 val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 connection = (endpoint.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 12000
-                    readTimeout = 60000
+                    connectTimeout = 8000
+                    readTimeout = 15000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("x-goog-api-key", key)
