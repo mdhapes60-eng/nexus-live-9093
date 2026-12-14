@@ -79,8 +79,17 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
      try {
       val provider=context.getSharedPreferences("nexus_settings",0).getString("provider","Auto")?:"Auto"
       val conversation=lines.takeLast(8).joinToString("\n"){line->(if(line.role=="user") "User: " else "NEXUS: ")+line.text}.takeLast(6000)
-      val answer=withContext(Dispatchers.IO){AiClient.ask(context,provider,conversation)}
-      lines.add(ChatLine("assistant",answer));saveChat(context,lines)
+      lines.add(ChatLine("assistant",""));saveChat(context,lines)
+      val answer=withContext(Dispatchers.IO){
+       AiClient.askStreaming(context,provider,conversation){ chunk ->
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+         val index=lines.lastIndex
+         if(index>=0 && lines[index].role=="assistant") lines[index]=lines[index].copy(text=lines[index].text+chunk)
+        }
+       }
+      }
+      if(lines.isNotEmpty() && lines.last().role=="assistant") lines[lines.lastIndex]=ChatLine("assistant",answer)
+      saveChat(context,lines)
      }catch(e:Exception){error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"}
      finally{busy=false}
     }
