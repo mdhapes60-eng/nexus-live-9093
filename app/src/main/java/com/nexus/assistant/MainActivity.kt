@@ -322,29 +322,33 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
  }
 }
 
+
 @Composable private fun GitHubSettingsCard(context: Context) {
+ val prefs=context.getSharedPreferences("nexus_github",0)
  var token by remember { mutableStateOf(KeyVault.read(context, "GitHub")) }
+ var repository by remember { mutableStateOf(prefs.getString("repository","") ?: "") }
+ var branchName by remember { mutableStateOf(prefs.getString("branch","main") ?: "main") }
+ var workflow by remember { mutableStateOf(prefs.getString("workflow","android.yml") ?: "android.yml") }
  var status by remember { mutableStateOf("") }
  var busy by remember { mutableStateOf(false) }
- val scope = rememberCoroutineScope()
- Column(Modifier.fillMaxWidth().padding(horizontal=18.dp, vertical=6.dp).background(Panel, RoundedCornerShape(18.dp)).padding(16.dp)) {
-  Text("GITHUB TOKEN • BUILD CENTER", color=Violet, fontWeight=FontWeight.Bold)
-  Text("নিজের GitHub account যুক্ত করে পরে repository ও APK build workflow চালানো যাবে। Token ডিভাইসে Android Keystore দিয়ে এনক্রিপ্ট থাকবে।", color=Muted, fontSize=11.sp)
-  Spacer(Modifier.height(10.dp))
-  OutlinedTextField(value=token, onValueChange={token=it;status=""}, modifier=Modifier.fillMaxWidth(), singleLine=true, placeholder={Text("github_pat_…")}, visualTransformation=PasswordVisualTransformation(), label={Text("Personal Access Token")})
+ val scope=rememberCoroutineScope()
+ fun saveConfig(){KeyVault.save(context,"GitHub",token.trim());prefs.edit().putString("repository",repository.trim()).putString("branch",branchName.trim()).putString("workflow",workflow.trim()).apply()}
+ Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp).background(Panel,RoundedCornerShape(18.dp)).padding(16.dp)) {
+  Text("GITHUB • APK BUILD CENTER",color=Violet,fontWeight=FontWeight.Bold)
+  Text("Token ডিভাইসে Android Keystore দিয়ে এনক্রিপ্ট থাকবে। নিজের repository যুক্ত করে workflow যাচাই ও build চালানো যাবে।",color=Muted,fontSize=11.sp)
+  OutlinedTextField(value=token,onValueChange={token=it;status=""},modifier=Modifier.fillMaxWidth(),singleLine=true,placeholder={Text("github_pat_…")},visualTransformation=PasswordVisualTransformation(),label={Text("Personal Access Token")})
+  OutlinedTextField(value=repository,onValueChange={repository=it;status=""},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Repository • owner/name")},placeholder={Text("username/my-android-app")})
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-   Button(onClick={KeyVault.save(context,"GitHub",token.trim());status=if(token.isBlank())"Token মুছে ফেলা হয়েছে।" else "Token নিরাপদে সংরক্ষিত হয়েছে।"}, colors=ButtonDefaults.buttonColors(containerColor=Violet)) { Text("Save Token") }
-   OutlinedButton(enabled=token.isNotBlank()&&!busy, onClick={
-    busy=true;status="GitHub account যাচাই হচ্ছে…"
-    scope.launch {
-     val result=withContext(Dispatchers.IO){try{GitHubTokenClient.verify(token.trim())}catch(e:Exception){"ব্যর্থ: ${e.message ?: "সংযোগ সমস্যা"}"}}
-     status=result
-     busy=false
-    }
-   }) { Text(if(busy)"যাচাই হচ্ছে…" else "Verify") }
+   OutlinedTextField(value=branchName,onValueChange={branchName=it},modifier=Modifier.weight(1f),singleLine=true,label={Text("Branch")})
+   OutlinedTextField(value=workflow,onValueChange={workflow=it},modifier=Modifier.weight(1f),singleLine=true,label={Text("Workflow file")})
   }
-  if(status.isNotBlank()) Text(status,color=if(status.startsWith("Connected"))Color(0xFF8FE0B0) else Muted,fontSize=12.sp)
-  Text("Fine-grained token হলে Contents: Read and write, Actions: Read and write, Metadata: Read-only প্রয়োজন হতে পারে। Token কখনো চ্যাটে পাঠাবে না।",color=Muted,fontSize=10.sp)
+  Button(onClick={saveConfig();status="Token ও Build settings সংরক্ষিত।"},colors=ButtonDefaults.buttonColors(containerColor=Violet)){Text("Save")}
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+   OutlinedButton(enabled=token.isNotBlank()&&!busy,onClick={saveConfig();busy=true;status="GitHub যাচাই হচ্ছে…";scope.launch{val result=withContext(Dispatchers.IO){try{GitHubTokenClient.verify(token.trim())+"\n"+GitHubTokenClient.checkRepository(token.trim(),repository.trim())}catch(e:Exception){"ব্যর্থ: ${e.message ?: "সংযোগ সমস্যা"}"}};status=result;busy=false}}){Text("Verify")}
+   Button(enabled=token.isNotBlank()&&repository.isNotBlank()&&branchName.isNotBlank()&&workflow.isNotBlank()&&!busy,onClick={saveConfig();busy=true;status="Build workflow শুরু হচ্ছে…";scope.launch{val result=withContext(Dispatchers.IO){try{GitHubTokenClient.dispatchWorkflow(token.trim(),repository.trim(),workflow.trim(),branchName.trim())}catch(e:Exception){"Build শুরু হয়নি: ${e.message ?: "সংযোগ সমস্যা"}"}};status=result;busy=false}},colors=ButtonDefaults.buttonColors(containerColor=Violet)){Text(if(busy)"অপেক্ষা…" else "Start APK Build")}
+  }
+  if(status.isNotBlank())Text(status,color=if(status.startsWith("Connected")||status.startsWith("Repository OK")||status.startsWith("Build workflow"))Color(0xFF8FE0B0) else Muted,fontSize=11.sp)
+  Text("Fine-grained token: Contents ও Actions permission প্রয়োজন হতে পারে। Workflow dispatch শুধু সেই repository-তে কাজ করবে যেখানে নির্দিষ্ট workflow file আছে এবং workflow_dispatch enabled। Token কাউকে পাঠাবে না।",color=Muted,fontSize=10.sp)
  }
 }
 
