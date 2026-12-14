@@ -90,7 +90,10 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
       }
       if(lines.isNotEmpty() && lines.last().role=="assistant") lines[lines.lastIndex]=ChatLine("assistant",answer)
       saveChat(context,lines)
-     }catch(e:Exception){error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"}
+     }catch(e:Exception){
+      if(lines.isNotEmpty() && lines.last().role=="assistant" && lines.last().text.isBlank()) lines.removeAt(lines.lastIndex)
+      error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"
+     }
      finally{busy=false}
     }
    }){Icon(Icons.Default.Send,"Send",tint=if(!busy&&draft.isNotBlank())Violet else Muted)}
