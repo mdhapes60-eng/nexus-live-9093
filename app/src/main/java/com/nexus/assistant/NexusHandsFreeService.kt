@@ -32,6 +32,8 @@ class NexusHandsFreeService : Service() {
     }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val voiceWorker = Executors.newSingleThreadExecutor()
+    private val audioQueue = java.util.concurrent.ConcurrentLinkedQueue<File>()
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var neuralPlayer: MediaPlayer? = null
@@ -39,6 +41,10 @@ class NexusHandsFreeService : Service() {
     @Volatile private var processing = false
     @Volatile private var speaking = false
     @Volatile private var lastReply = ""
+    @Volatile private var audioGenerationDone = true
+    @Volatile private var audioPlaying = false
+    @Volatile private var pendingVoiceJobs = 0
+    @Volatile private var voiceGeneration = 0
     private var destroyed = false
 
     override fun onCreate() {
@@ -179,40 +185,49 @@ class NexusHandsFreeService : Service() {
             return
         }
         processing = true
+        audioGenerationDone = false
+        audioQueue.clear()
+        audioPlaying = false
         updateNotification("তোমার কথা বুঝে উত্তর তৈরি করছি…")
         worker.execute {
             try {
                 val provider = getSharedPreferences("nexus_settings", MODE_PRIVATE).getString("provider", "Auto") ?: "Auto"
-                val answer = AiClient.ask(this, provider, text)
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val voice = prefs.getString("neural_voice", "Leda") ?: "Leda"
+                val style = prefs.getString("neural_style", "কোমল, স্বাভাবিক বাংলাদেশি বাংলা উচ্চারণ; কথোপকথনের মতো উষ্ণ ও পরিষ্কার।") ?: ""
+                val prompt = "তুমি NEXUS। বাংলায় সংক্ষিপ্ত, স্বাভাবিক কথোপকথনের উত্তর দাও। অপ্রয়োজনীয় ভূমিকা বাদ দাও। সাধারণ প্রশ্নে ১-৩টি ছোট বাক্যে উত্তর দাও। প্রশ্নের ভাষা বজায় রাখো।\n\nব্যবহারকারীর কথা: $text"
+                val pending = StringBuilder()
+                var firstToken = true
+                val answer = AiClient.askStreaming(this, provider, prompt) { piece ->
+                    if (firstToken) {
+                        firstToken = false
+                        main.post { if (!destroyed) updateNotification("NEXUS উত্তর দিচ্ছে…") }
+                    }
+                    pending.append(piece)
+                    while (true) {
+                        val all = pending.toString()
+                        val boundary = Regex("[।!?\\n]").find(all) ?: break
+                        val chunk = all.substring(0, boundary.range.first + 1).trim()
+                        pending.delete(0, boundary.range.last + 1)
+                        if (chunk.isNotBlank()) queueNeuralChunk(chunk, voice, style)
+                    }
+                }
+                val tail = pending.toString().trim()
+                if (tail.isNotBlank()) queueNeuralChunk(tail, voice, style)
                 lastReply = answer
                 main.post {
                     if (destroyed) return@post
                     processing = false
-                    updateNotification("NEXUS-এর স্বাভাবিক কণ্ঠ তৈরি হচ্ছে…")
-                    worker.execute {
-                        try {
-                            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-                            val voice = prefs.getString("neural_voice", "Leda") ?: "Leda"
-                            val style = prefs.getString("neural_style", "কোমল, স্বাভাবিক বাংলাদেশি বাংলা উচ্চারণ; কথোপকথনের মতো উষ্ণ ও পরিষ্কার।") ?: ""
-                            val audio = NexusNeuralTts.synthesize(this, answer, voice, style)
-                            val file = File(cacheDir, "nexus_reply.wav")
-                            file.writeBytes(audio)
-                            main.post { if (!destroyed) playNeuralAudio(file) }
-                        } catch (_: Exception) {
-                            main.post {
-                                if (destroyed) return@post
-                                updateNotification("বিকল্প বাংলা কণ্ঠে উত্তর দিচ্ছে…")
-                                speaking = false
-                                tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "nexus_hands_free_reply")
-                            }
-                        }
-                    }
+                    audioGenerationDone = true
+                    updateNotification("স্বাভাবিক বাংলা কণ্ঠ প্রস্তুত হচ্ছে…")
+                    playNextNeuralAudio()
                 }
             } catch (e: Exception) {
                 main.post {
                     processing = false
-                    updateNotification("উত্তর পাওয়া যায়নি • আবার বলো")
-                    tts?.speak("দুঃখিত, ${e.message ?: "এখন উত্তর দিতে পারছি না"}", TextToSpeech.QUEUE_FLUSH, null, "nexus_hands_free_error")
+                    audioGenerationDone = true
+                    updateNotification("উত্তর তৈরি হয়নি • ${e.message ?: "আবার বলো"}")
+                    playNextNeuralAudio()
                 }
             }
         }
@@ -236,24 +251,64 @@ class NexusHandsFreeService : Service() {
         }
     }
 
-    private fun playNeuralAudio(file: File) {
+    private fun queueNeuralChunk(text: String, voice: String, style: String) {
+        val generation = voiceGeneration
+        pendingVoiceJobs++
+        voiceWorker.execute {
+            try {
+                val audio = NexusNeuralTts.synthesize(this, text, voice, style)
+                val file = File(cacheDir, "nexus_reply_${System.nanoTime()}.wav")
+                file.writeBytes(audio)
+                if (!destroyed && generation == voiceGeneration) {
+                    audioQueue.add(file)
+                    main.post { playNextNeuralAudio() }
+                } else {
+                    file.delete()
+                }
+            } catch (e: Exception) {
+                main.post {
+                    if (!destroyed && generation == voiceGeneration) {
+                        updateNotification("স্বাভাবিক কণ্ঠ তৈরি করতে সমস্যা • আবার চেষ্টা করো")
+                    }
+                }
+            } finally {
+                pendingVoiceJobs--
+                main.post { if (!destroyed) playNextNeuralAudio() }
+            }
+        }
+    }
+
+    private fun playNextNeuralAudio() {
+        if (destroyed || audioPlaying) return
+        val file = audioQueue.poll()
+        if (file == null) {
+            if (audioGenerationDone && pendingVoiceJobs == 0 && !processing) {
+                speaking = false
+                updateNotification("“Hey NEXUS” বলো অথবা কথা চালিয়ে যাও")
+                startListening()
+            }
+            return
+        }
         try {
-            neuralPlayer?.release()
             val player = MediaPlayer()
             neuralPlayer = player
+            audioPlaying = true
             player.setDataSource(file.absolutePath)
             player.setOnCompletionListener {
+                try { it.release() } catch (_: Exception) {}
+                if (neuralPlayer === it) neuralPlayer = null
+                audioPlaying = false
                 speaking = false
-                neuralPlayer?.release()
-                neuralPlayer = null
-                updateNotification("“Hey NEXUS” বলো অথবা কথা চালিয়ে যাও")
-                main.post { startListening() }
+                file.delete()
+                playNextNeuralAudio()
             }
-            player.setOnErrorListener { _, _, _ ->
-                neuralPlayer?.release()
-                neuralPlayer = null
+            player.setOnErrorListener { mp, _, _ ->
+                try { mp.release() } catch (_: Exception) {}
+                if (neuralPlayer === mp) neuralPlayer = null
+                audioPlaying = false
                 speaking = false
-                main.post { startListening() }
+                file.delete()
+                playNextNeuralAudio()
                 true
             }
             player.setOnPreparedListener {
@@ -264,14 +319,20 @@ class NexusHandsFreeService : Service() {
             }
             player.prepareAsync()
         } catch (_: Exception) {
-            neuralPlayer?.release()
+            try { neuralPlayer?.release() } catch (_: Exception) {}
             neuralPlayer = null
+            audioPlaying = false
             speaking = false
-            tts?.speak("দুঃখিত, অডিও চালানো যাচ্ছে না।", TextToSpeech.QUEUE_FLUSH, null, "nexus_playback_error")
+            file.delete()
+            playNextNeuralAudio()
         }
     }
 
     private fun stopSpeech() {
+        voiceGeneration++
+        audioQueue.clear()
+        audioGenerationDone = true
+        audioPlaying = false
         try { neuralPlayer?.stop() } catch (_: Exception) {}
         try { neuralPlayer?.release() } catch (_: Exception) {}
         neuralPlayer = null
@@ -315,6 +376,7 @@ class NexusHandsFreeService : Service() {
         try { tts?.shutdown() } catch (_: Exception) {}
         tts = null
         worker.shutdownNow()
+        voiceWorker.shutdownNow()
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
