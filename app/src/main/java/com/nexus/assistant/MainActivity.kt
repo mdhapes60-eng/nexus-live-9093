@@ -107,6 +107,45 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
  if(rename!=null)AlertDialog(onDismissRequest={rename=null},title={Text("চ্যাটের নাম পরিবর্তন")},text={OutlinedTextField(value=name,onValueChange={name=it},singleLine=true)},confirmButton={TextButton(onClick={val i=sessions.indexOfFirst{it.id==rename};if(i>=0)sessions[i]=sessions[i].copy(title=name.trim().ifBlank{"নতুন চ্যাট"});saveSessions(context,sessions);rename=null}){Text("সংরক্ষণ")}},dismissButton={TextButton(onClick={rename=null}){Text("বাতিল")}})
  if(delete!=null)AlertDialog(onDismissRequest={delete=null},title={Text("চ্যাট মুছবে?")},text={Text("এই কথোপকথনটি মুছে যাবে।")},confirmButton={TextButton(onClick={sessions.removeAll{it.id==delete};saveSessions(context,sessions);delete=null}){Text("মুছে ফেলো")}},dismissButton={TextButton(onClick={delete=null}){Text("বাতিল")}})
 }
+
+@Composable private fun HandsFreePanel(context: Context) {
+ var enabled by remember { mutableStateOf(context.getSharedPreferences("nexus_hands_free", 0).getBoolean("active", false)) }
+ val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+  if (granted) {
+   val intent = Intent(context, NexusHandsFreeService::class.java)
+   if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+   enabled = true
+  }
+ }
+ Column(Modifier.fillMaxWidth().padding(top=10.dp).background(Panel, RoundedCornerShape(18.dp)).padding(14.dp)) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+   Icon(Icons.Default.RecordVoiceOver, null, tint = Violet, modifier = Modifier.size(26.dp))
+   Spacer(Modifier.width(10.dp))
+   Column(Modifier.weight(1f)) {
+    Text("NEXUS HANDS-FREE", color = Violet, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    Text(if (enabled) "ব্যাকগ্রাউন্ডে মাইক চালু • “Hey NEXUS” বলো" else "একবার চালু করলেই বারবার বাটন চাপতে হবে না", color = Muted, fontSize = 11.sp)
+   }
+   if (enabled) Icon(Icons.Default.Mic, null, tint = Color(0xFF8FE0B0))
+  }
+  Spacer(Modifier.height(10.dp))
+  Button(onClick = {
+   if (enabled) {
+    context.startService(Intent(context, NexusHandsFreeService::class.java).setAction(NexusHandsFreeService.ACTION_STOP))
+    enabled = false
+   } else if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+    val intent = Intent(context, NexusHandsFreeService::class.java)
+    if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+    enabled = true
+   } else permission.launch(android.Manifest.permission.RECORD_AUDIO)
+  }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = if (enabled) Color(0xFF62364B) else Violet)) {
+   Icon(if (enabled) Icons.Default.Stop else Icons.Default.Mic, null)
+   Spacer(Modifier.width(8.dp))
+   Text(if (enabled) "Hands-free বন্ধ করো" else "Hands-free চালু করো")
+  }
+  Text("চালু থাকলে স্ক্রিন বন্ধ বা অন্য অ্যাপে থাকলেও wake phrase শোনার চেষ্টা করবে। NEXUS কথা বলার সময় কথা শুরু করলে উত্তর থামিয়ে শুনবে। মাইক্রোফোন ব্যবহারের স্থায়ী নোটিফিকেশন থাকবে।", color = Muted, fontSize = 10.sp)
+ }
+}
+
 @Composable private fun VoiceScreen(context:Context){
  var status by remember{mutableStateOf("শুরু করতে মাইক্রোফোন বোতাম চাপো")}
  var listening by remember{mutableStateOf(false)}
@@ -181,11 +220,12 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
   }else livePermission.launch(android.Manifest.permission.RECORD_AUDIO)
  }
  Column(Modifier.fillMaxSize().padding(horizontal=18.dp).verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally){
-  Header("LIVE VOICE • BENGALI")
+  Header("HANDS-FREE VOICE • BENGALI")
+  HandsFreePanel(context)
   Column(Modifier.fillMaxWidth().padding(top=10.dp).background(Panel,RoundedCornerShape(18.dp)).padding(14.dp)){
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){
-     Text("GEMINI REAL-TIME LIVE",color=Violet,fontWeight=FontWeight.Bold,fontSize=12.sp)
+     Text("GEMINI REAL-TIME LIVE • পরীক্ষামূলক",color=Violet,fontWeight=FontWeight.Bold,fontSize=12.sp)
      Text(liveStatus,color=Muted,fontSize=11.sp)
     }
     Icon(Icons.Default.GraphicEq,null,tint=Violet,modifier=Modifier.size(28.dp))
