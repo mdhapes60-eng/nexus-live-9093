@@ -54,7 +54,7 @@ object AiClient {
                 .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", "তুমি Nexus, একজন সহায়ক বাংলা AI assistant। সংক্ষিপ্ত, পরিষ্কার ও সত্যনিষ্ঠ উত্তর দাও।"))
                     .put(JSONObject().put("role", "user").put("content", prompt)))
         } else {
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$key" to
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$key" to
                 JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
         }
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
