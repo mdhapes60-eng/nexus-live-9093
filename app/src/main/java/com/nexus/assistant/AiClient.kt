@@ -76,7 +76,7 @@ object AiClient {
     }
 
 
-    fun askStreaming(context: Context, preferred: String, prompt: String, onChunk: (String) -> Unit, attachments: List<AiAttachment> = emptyList()): String {
+    fun askStreaming(context: Context, preferred: String, prompt: String, attachments: List<AiAttachment> = emptyList(), onChunk: (String) -> Unit): String {
         val fastOrder = if (attachments.isNotEmpty()) listOf("Gemini") else listOf("Groq", "Gemini", "OpenAI", "Grok", "OpenRouter", "Claude")
         val order = if (preferred == "Auto" || attachments.isNotEmpty()) fastOrder else listOf(preferred) + fastOrder.filter { it != preferred }
         val errors = mutableListOf<String>()
