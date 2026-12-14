@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,13 +65,12 @@ class GeminiLiveSession(
         }
         postStatus("Gemini Live-এর সঙ্গে সংযোগ হচ্ছে…")
         val request = Request.Builder()
-            .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
-            .addHeader("x-goog-api-key", key)
+            .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent".toHttpUrl().newBuilder().addQueryParameter("key", key).build())
             .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val setup = JSONObject()
-                    .put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
+                    .put("model", "models/gemini-4-live")
                     .put("generationConfig", JSONObject()
                         .put("responseModalities", org.json.JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
