@@ -46,6 +46,7 @@ class GeminiLiveSession(
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var setupCompleted = false
+    @Volatile private var audioStartupError: String? = null
     private val setupTimeout = Runnable {
         if (running.get() && !setupCompleted) {
             postStatus("Gemini Live সেটআপের সময় শেষ")
@@ -58,6 +59,7 @@ class GeminiLiveSession(
         if (!running.compareAndSet(false, true)) return
         try {
         setupCompleted = false
+        audioStartupError = null
         val key = KeyVault.read(appContext, "Gemini")
         if (key.isBlank()) {
             running.set(false)
@@ -179,8 +181,14 @@ class GeminiLiveSession(
                     postStatus("সার্ভার সেটআপের আগেই সংযোগ বন্ধ করেছে")
                     postError("Gemini Live setupComplete পাঠানোর আগে সংযোগ বন্ধ করেছে। $detail")
                 } else {
-                    postStatus("Live সেশন বন্ধ • Code $code")
-                    if (code != 1000 || reason.isNotBlank()) postError("Live সংযোগ বন্ধ হয়েছে। $detail")
+                    val audioIssue = audioStartupError
+                    if (audioIssue != null) {
+                        postStatus("মাইক্রোফোন/অডিও চালু হয়নি")
+                        postError(audioIssue)
+                    } else {
+                        postStatus("Live সেশন বন্ধ • Code $code")
+                        if (code != 1000 || reason.isNotBlank()) postError("Live সংযোগ বন্ধ হয়েছে। $detail")
+                    }
                 }
             }
         })
@@ -199,13 +207,32 @@ class GeminiLiveSession(
             val minIn = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val minOut = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minIn <= 0 || minOut <= 0) throw IllegalStateException("এই ডিভাইসে প্রয়োজনীয় PCM অডিও ফরম্যাট সমর্থিত নয়")
-            val input = AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(16000)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(minIn * 2, 6400))
-                .build()
+            val inputFormat = AudioFormat.Builder().setSampleRate(16000)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
+            var input: AudioRecord? = null
+            var inputFailure: Exception? = null
+            // Some Android devices reject VOICE_COMMUNICATION capture; retry with MIC.
+            for (source in listOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)) {
+                try {
+                    val candidate = AudioRecord.Builder()
+                        .setAudioSource(source)
+                        .setAudioFormat(inputFormat)
+                        .setBufferSizeInBytes(maxOf(minIn * 2, 6400))
+                        .build()
+                    if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        input = candidate
+                        break
+                    }
+                    candidate.release()
+                    inputFailure = IllegalStateException("AudioRecord source $source initialize হয়নি")
+                } catch (e: Exception) {
+                    inputFailure = e
+                }
+            }
+            val audioInput = input ?: throw IllegalStateException(
+                "VOICE_COMMUNICATION ও MIC—দুইভাবেই মাইক্রোফোন চালু হয়নি: ${inputFailure?.message ?: "অজানা অডিও ত্রুটি"}"
+            )
             val output = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -216,30 +243,26 @@ class GeminiLiveSession(
                 .setBufferSizeInBytes(maxOf(minOut * 2, 9600))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-            if (input.state != android.media.AudioRecord.STATE_INITIALIZED) {
-                input.release()
-                output.release()
-                throw IllegalStateException("মাইক্রোফোন AudioRecord প্রস্তুত হয়নি")
-            }
+
             if (output.state != AudioTrack.STATE_INITIALIZED) {
                 input.release()
                 output.release()
                 throw IllegalStateException("স্পিকার AudioTrack প্রস্তুত হয়নি")
             }
-            recorder = input
+            recorder = audioInput
             player = output
             if (AcousticEchoCanceler.isAvailable()) {
                 echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
             }
             output.play()
-            input.startRecording()
-            if (input.recordingState != android.media.AudioRecord.RECORDSTATE_RECORDING) {
+            audioInput.startRecording()
+            if (audioInput.recordingState != android.media.AudioRecord.RECORDSTATE_RECORDING) {
                 throw IllegalStateException("মাইক্রোফোন রেকর্ডিং শুরু হয়নি")
             }
             captureThread = Thread({
                 val buffer = ByteArray(3200) // 100 ms at 16 kHz, mono PCM16
                 while (running.get()) {
-                    val count = try { input.read(buffer, 0, buffer.size) } catch (_: Exception) { -1 }
+                    val count = try { audioInput.read(buffer, 0, buffer.size) } catch (_: Exception) { -1 }
                     if (count > 0 && running.get()) {
                         val audio = Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP)
                         val payload = JSONObject().put("realtimeInput", JSONObject().put("audio",
@@ -255,7 +278,10 @@ class GeminiLiveSession(
                 }
             }, "Nexus-Gemini-Live-Mic").also { it.start() }
         } catch (e: Exception) {
-            postError("অডিও চালু করা যায়নি: ${e.message ?: "ডিভাইস ত্রুটি"}")
+            val detail = "অডিও চালু করা যায়নি: ${e.message ?: "ডিভাইস ত্রুটি"}"
+            audioStartupError = detail
+            postStatus("মাইক্রোফোন/অডিও চালু হয়নি")
+            postError(detail)
             stop()
         }
     }
