@@ -74,7 +74,11 @@ class NexusHandsFreeService : Service() {
                     }
                 })
                 main.post { createRecognizer() }
-            } else stopSelfWithError("বাংলা Text-to-Speech চালু করা যায়নি")
+            } else {
+                // Neural TTS does not depend on an installed Android Bengali voice.
+                updateNotification("Neural Voice প্রস্তুত • Hey NEXUS বলো")
+                main.post { createRecognizer() }
+            }
         }
     }
 
@@ -158,8 +162,7 @@ class NexusHandsFreeService : Service() {
             text = raw.replace(Regex("(?i)hey\\s*nexus|হেই\\s*নেক্সাস|এই\\s*নেক্সাস|হে\\s*নেক্সাস"), "").trim()
             updateNotification("NEXUS জেগে উঠেছে • বলো")
         } else if (speaking) {
-            tts?.stop()
-            speaking = false
+            stopSpeech()
         }
         if (text.isBlank()) { main.postDelayed({ startListening() }, 250); return }
         if (lastReply.isNotBlank() && text.equals(lastReply, ignoreCase = true)) {
