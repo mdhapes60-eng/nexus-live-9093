@@ -56,6 +56,8 @@ class GeminiLiveSession(
 
     fun connect() {
         if (!running.compareAndSet(false, true)) return
+        try {
+        setupCompleted = false
         val key = KeyVault.read(appContext, "Gemini")
         if (key.isBlank()) {
             running.set(false)
@@ -173,6 +175,13 @@ class GeminiLiveSession(
                 }
             }
         })
+        } catch (e: Exception) {
+            main.removeCallbacks(setupTimeout)
+            running.set(false)
+            stopAudioPipelines()
+            postStatus("Gemini Live চালু করা যায়নি")
+            postError("Live শুরু করার সময় ত্রুটি: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     private fun startAudioPipelines() {
@@ -198,6 +207,16 @@ class GeminiLiveSession(
                 .setBufferSizeInBytes(maxOf(minOut * 2, 9600))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            if (input.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                input.release()
+                output.release()
+                throw IllegalStateException("মাইক্রোফোন AudioRecord প্রস্তুত হয়নি")
+            }
+            if (output.state != AudioTrack.STATE_INITIALIZED) {
+                input.release()
+                output.release()
+                throw IllegalStateException("স্পিকার AudioTrack প্রস্তুত হয়নি")
+            }
             recorder = input
             player = output
             if (AcousticEchoCanceler.isAvailable()) {
@@ -205,6 +224,9 @@ class GeminiLiveSession(
             }
             output.play()
             input.startRecording()
+            if (input.recordingState != android.media.AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("মাইক্রোফোন রেকর্ডিং শুরু হয়নি")
+            }
             captureThread = Thread({
                 val buffer = ByteArray(3200) // 100 ms at 16 kHz, mono PCM16
                 while (running.get()) {
