@@ -7,6 +7,8 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.io.File
 
 /**
  * Gemini API neural speech output. Uses the user's existing Gemini key.
@@ -14,6 +16,12 @@ import java.net.URL
  */
 object NexusNeuralTts {
     fun synthesize(context: Context, text: String, voice: String, style: String = "Warm, natural conversational Bengali as spoken in Bangladesh. Clear pronunciation, relaxed pace, expressive but not theatrical.") : ByteArray {
+        val cacheKey = MessageDigest.getInstance("SHA-256")
+            .digest("$voice|$style|$text".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val cached = File(context.cacheDir, "nexus_tts_$cacheKey.wav")
+        if (cached.isFile && cached.length() > 44) return cached.readBytes()
+
         val key = KeyVault.read(context, "Gemini")
         if (key.isBlank()) throw IllegalStateException("Neural Voice-এর জন্য Settings-এ Gemini API Key যোগ করো।")
         val models = listOf("gemini-2.5-flash-preview-tts")
@@ -24,8 +32,8 @@ object NexusNeuralTts {
                 val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 connection = (endpoint.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 8000
-                    readTimeout = 15000
+                    connectTimeout = 5000
+                    readTimeout = 12000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("x-goog-api-key", key)
@@ -56,7 +64,9 @@ object NexusNeuralTts {
                 }
                 val bytes = pcm ?: throw IllegalStateException("Gemini TTS অডিও ফেরত দেয়নি।")
                 // Gemini 2.5 preview TTS returns raw 24 kHz mono signed 16-bit PCM.
-                return wav(bytes, 24000)
+                val audio = wav(bytes, 24000)
+                try { cached.writeBytes(audio) } catch (_: Exception) {}
+                return audio
             } catch (e: Exception) {
                 lastError = e.message ?: lastError
             } finally {
