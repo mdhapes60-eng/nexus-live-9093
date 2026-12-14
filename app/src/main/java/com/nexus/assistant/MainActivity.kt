@@ -7,6 +7,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -76,7 +79,7 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
      try {
       val provider=context.getSharedPreferences("nexus_settings",0).getString("provider","Gemini")?:"Gemini"
       val key=KeyVault.read(context,provider)
-      val answer=withContext(Dispatchers.IO){AiClient.ask(provider,key,prompt)}
+      val answer=withContext(Dispatchers.IO){AiClient.ask(context,provider,prompt)}
       lines.add(ChatLine("assistant",answer));saveChat(context,lines)
      }catch(e:Exception){error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"}
      finally{busy=false}
@@ -92,23 +95,37 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
 
 @Composable private fun SettingsScreen(context:Context){
  val prefs=context.getSharedPreferences("nexus_settings",0)
- var provider by remember{mutableStateOf(prefs.getString("provider","Gemini")?:"Gemini")}
- var gemini by remember{mutableStateOf(KeyVault.read(context,"Gemini"))}
- var groq by remember{mutableStateOf(KeyVault.read(context,"Groq"))}
+ val providers=AiClient.providers
+ var provider by remember{mutableStateOf(prefs.getString("provider","Auto")?:"Auto")}
+ val keys= remember {
+  mutableStateMapOf<String,String>().apply {
+   providers.filter{it!="Auto"}.forEach{put(it,KeyVault.read(context,it))}
+  }
+ }
  var saved by remember{mutableStateOf(false)}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=24.dp)){
   item{Header("CONTROL YOUR AI")}
   item{Column(Modifier.padding(horizontal=18.dp).background(Panel,RoundedCornerShape(18.dp)).padding(16.dp)){
-   Text("AI PROVIDER",color=Violet,fontWeight=FontWeight.Bold);Spacer(Modifier.height(8.dp))
-   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("Gemini","Groq").forEach{p->FilterChip(selected=provider==p,onClick={provider=p;prefs.edit().putString("provider",p).apply()},label={Text(p)},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Color(0xFF38245B),selectedLabelColor=Color.White))}}
-   Spacer(Modifier.height(12.dp));Text("Gemini API Key",color=Color.White,fontWeight=FontWeight.SemiBold)
-   OutlinedTextField(value=gemini,onValueChange={gemini=it;saved=false},modifier=Modifier.fillMaxWidth(),placeholder={Text("Gemini key")},singleLine=true)
-   Spacer(Modifier.height(8.dp));Text("Groq API Key",color=Color.White,fontWeight=FontWeight.SemiBold)
-   OutlinedTextField(value=groq,onValueChange={groq=it;saved=false},modifier=Modifier.fillMaxWidth(),placeholder={Text("Groq key")},singleLine=true)
-   Spacer(Modifier.height(12.dp));Button(onClick={KeyVault.save(context,"Gemini",gemini.trim());KeyVault.save(context,"Groq",groq.trim());prefs.edit().putString("provider",provider).apply();saved=true},colors=ButtonDefaults.buttonColors(containerColor=Violet)){Text("Save API Keys")}
-   if(saved)Text("API Keys নিরাপদভাবে ফোনে সংরক্ষিত হয়েছে।",color=Color(0xFF8FE0B0),fontSize=12.sp)
-   Text("Key AES-GCM দিয়ে Android Keystore-এ সুরক্ষিত থাকে। কোনো Key কোডে যোগ করা হয় না।",color=Muted,fontSize=11.sp)
+   Text("AI PROVIDER",color=Violet,fontWeight=FontWeight.Bold)
+   Text("Auto রাখলে NEXUS কার্যকর Key ও মডেল খুঁজে নিজে চেষ্টা করবে।",color=Muted,fontSize=11.sp)
+   Spacer(Modifier.height(10.dp))
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+    providers.forEach{p->FilterChip(selected=provider==p,onClick={provider=p;prefs.edit().putString("provider",p).apply()},label={Text(p)},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=Color(0xFF38245B),selectedLabelColor=Color.White))}
+   }
+   Spacer(Modifier.height(14.dp))
+   providers.filter{it!="Auto"}.forEach{p->
+    Text("$p API Key",color=Color.White,fontWeight=FontWeight.SemiBold)
+    OutlinedTextField(value=keys[p]?: "",onValueChange={keys[p]=it;saved=false},modifier=Modifier.fillMaxWidth(),placeholder={Text("$p key")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+    Spacer(Modifier.height(9.dp))
+   }
+   Button(onClick={
+    providers.filter{it!="Auto"}.forEach{KeyVault.save(context,it,keys[it]?.trim().orEmpty())}
+    prefs.edit().putString("provider",provider).apply();saved=true
+   },colors=ButtonDefaults.buttonColors(containerColor=Violet)){Text("Save API Keys")}
+   if(saved)Text("API Keys Android Keystore দিয়ে এনক্রিপ্ট করে সংরক্ষণ করা হয়েছে।",color=Color(0xFF8FE0B0),fontSize=12.sp)
+   Text("সমর্থিত সংযোগ: Gemini, Groq, OpenAI, Claude, Grok ও OpenRouter। প্রতিটি Provider-এর নিজস্ব API Key ও অনুমতি প্রয়োজন।",color=Muted,fontSize=11.sp)
   }}
+  item{SettingRow("Model Selection & Fallback","মডেল তালিকা API থেকে খোঁজা, বিকল্প মডেল ও Provider fallback")}
   item{SettingRow("Voice & Wake Word","Hey Nexus, voice selection and live mode — পরবর্তী ধাপ")}
   item{SettingRow("Phone Control & Permissions","Accessibility, screen capture and privacy — পরবর্তী ধাপ")}
   item{SettingRow("Creative Studio","Image, video, text and code tools — পরবর্তী ধাপ")}
