@@ -44,6 +44,14 @@ class GeminiLiveSession(
     @Volatile private var player: AudioTrack? = null
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var captureThread: Thread? = null
+    @Volatile private var setupCompleted = false
+    private val setupTimeout = Runnable {
+        if (running.get() && !setupCompleted) {
+            postStatus("Gemini Live সেটআপের সময় শেষ")
+            postError("সার্ভার থেকে setupComplete পাওয়া যায়নি। API Key, মডেল অ্যাক্সেস বা নেটওয়ার্ক পরীক্ষা করো।")
+            stop()
+        }
+    }
 
     fun connect() {
         if (!running.compareAndSet(false, true)) return
@@ -71,19 +79,48 @@ class GeminiLiveSession(
                         .put("text", "তুমি NEXUS, একজন স্বাভাবিক, বন্ধুত্বপূর্ণ বাংলা AI সহকারী। ব্যবহারকারী যে ভাষায় কথা বলে সেই ভাষায় সংক্ষিপ্ত ও স্বাভাবিকভাবে উত্তর দাও।"))))
                     .put("inputAudioTranscription", JSONObject())
                     .put("outputAudioTranscription", JSONObject())
-                webSocket.send(JSONObject().put("setup", setup).toString())
-                postStatus("সেশন সেটআপ হচ্ছে…")
+                val sent = webSocket.send(JSONObject().put("setup", setup).toString())
+                if (!sent) {
+                    postStatus("সেটআপ বার্তা পাঠানো যায়নি")
+                    postError("Gemini Live WebSocket setup message গ্রহণ করেনি।")
+                    stop()
+                    return
+                }
+                postStatus("সার্ভার থেকে Live অনুমোদনের অপেক্ষায়…")
+                main.removeCallbacks(setupTimeout)
+                main.postDelayed(setupTimeout, 20000)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val root = JSONObject(text)
+                    val apiError = root.optJSONObject("error")
+                    if (apiError != null) {
+                        val code = apiError.optInt("code", 0)
+                        val message = apiError.optString("message", "Gemini Live API ত্রুটি")
+                        val status = apiError.optString("status", "")
+                        main.removeCallbacks(setupTimeout)
+                        postStatus("Gemini Live সংযোগ ব্যর্থ")
+                        postError(listOf("HTTP/API $code".takeIf { code > 0 }, status.takeIf { it.isNotBlank() }, message).filterNotNull().joinToString(" • "))
+                        stop()
+                        return
+                    }
                     if (root.has("setupComplete")) {
+                        setupCompleted = true
+                        main.removeCallbacks(setupTimeout)
                         startAudioPipelines()
                         postStatus("লাইভ সংযুক্ত • কথা বলতে পারো")
                         return
                     }
-                    val server = root.optJSONObject("serverContent") ?: return
+                    val server = root.optJSONObject("serverContent")
+                    if (server == null) {
+                        val keys = root.keys().asSequence().toList().joinToString(", ")
+                        if (!setupCompleted) {
+                            postStatus("সার্ভারের উত্তর পাওয়া গেছে; সেটআপ যাচাই হচ্ছে…")
+                            if (keys.isBlank()) postError("Gemini Live থেকে ফাঁকা বার্তা এসেছে।")
+                        }
+                        return
+                    }
                     val inputText = server.optJSONObject("inputTranscription")?.optString("text").orEmpty()
                     if (inputText.isNotBlank()) postTranscript(inputText, true)
                     val outputText = server.optJSONObject("outputTranscription")?.optString("text").orEmpty()
@@ -113,16 +150,20 @@ class GeminiLiveSession(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                main.removeCallbacks(setupTimeout)
                 stopAudioPipelines()
                 running.set(false)
-                val message = t.message ?: "WebSocket সংযোগ ব্যর্থ"
+                val http = response?.let { "HTTP ${it.code}: ${it.message}" }
+                val message = listOf(http, t.message ?: "WebSocket সংযোগ ব্যর্থ").filterNotNull().joinToString(" • ")
                 postStatus("সংযোগ বিচ্ছিন্ন")
                 postError(message)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                main.removeCallbacks(setupTimeout)
                 stopAudioPipelines()
                 running.set(false)
+                if (code != 1000 && reason.isNotBlank()) postError("Live সংযোগ বন্ধ হয়েছে ($code): $reason")
                 postStatus("Live সেশন বন্ধ")
             }
         })
@@ -183,6 +224,7 @@ class GeminiLiveSession(
     }
 
     fun stop() {
+        main.removeCallbacks(setupTimeout)
         if (!running.getAndSet(false)) {
             stopAudioPipelines()
             return
