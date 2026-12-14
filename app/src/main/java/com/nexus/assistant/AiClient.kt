@@ -100,28 +100,34 @@ object AiClient {
             "Gemini" -> {
                 val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash-lite")
                 var last = "কোনো Gemini মডেল পাওয়া যায়নি।"
-                for (model in models) try {
+                for (model in models) {
+                  var emitted = false
+                  try {
                     val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                     streamSse(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$key"), body, emptyMap(), onChunk) { json ->
                         val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
                         buildString { for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
                     }
                     return
-                } catch (e: Exception) { last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                }
                 throw IllegalStateException(last)
             }
             "Claude" -> {
                 val models = listOf("claude-3-5-haiku-latest", "claude-3-7-sonnet-latest")
                 var last = "Claude সংযোগ ব্যর্থ।"
-                for (model in models) try {
+                for (model in models) {
+                  var emitted = false
+                  try {
                     val body = JSONObject().put("model", model).put("max_tokens", 1200).put("stream", true)
                         .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
                     streamSse(URL("https://api.anthropic.com/v1/messages"), body,
-                        mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), onChunk) { json ->
+                        mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), { piece -> emitted = true; onChunk(piece) }) { json ->
                         if (json.optString("type") == "content_block_delta") json.optJSONObject("delta")?.optString("text").orEmpty() else ""
                     }
                     return
-                } catch (e: Exception) { last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                }
                 throw IllegalStateException(last)
             }
             else -> {
@@ -139,7 +145,9 @@ object AiClient {
                     else -> listOf("openrouter/auto")
                 }
                 var last = "কোনো মডেল পাওয়া যায়নি।"
-                for (model in models) try {
+                for (model in models) {
+                  var emitted = false
+                  try {
                     val body = JSONObject().put("model", model).put("stream", true).put("messages", JSONArray()
                         .put(JSONObject().put("role", "system").put("content", "তুমি Nexus, একজন সহায়ক বাংলা AI assistant। সংক্ষিপ্ত, পরিষ্কার ও সত্যনিষ্ঠ উত্তর দাও।"))
                         .put(JSONObject().put("role", "user").put("content", prompt)))
@@ -148,11 +156,12 @@ object AiClient {
                         headers["HTTP-Referer"] = "https://github.com/mdhapes60-eng/nexus-live-9093"
                         headers["X-Title"] = "NEXUS"
                     }
-                    streamSse(URL("$base/chat/completions"), body, headers, onChunk) { json ->
+                    streamSse(URL("$base/chat/completions"), body, headers, { piece -> emitted = true; onChunk(piece) }) { json ->
                         json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
                     }
                     return
-                } catch (e: Exception) { last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                }
                 throw IllegalStateException(last)
             }
         }
