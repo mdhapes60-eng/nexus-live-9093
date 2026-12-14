@@ -46,6 +46,7 @@ class NexusHandsFreeService : Service() {
     @Volatile private var audioPlaying = false
     private val pendingVoiceJobs = AtomicInteger(0)
     @Volatile private var listening = false
+    @Volatile private var recognizerRetryCount = 0
     @Volatile private var voiceGeneration = 0
     private var destroyed = false
 
@@ -101,7 +102,7 @@ class NexusHandsFreeService : Service() {
             recognizer?.destroy()
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { speech ->
                 speech.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: android.os.Bundle?) {}
+                    override fun onReadyForSpeech(params: android.os.Bundle?) { recognizerRetryCount = 0 }
                     override fun onBeginningOfSpeech() {
                         // Wait for a transcript before interrupting; speech-start can be speaker echo.
                     }
@@ -110,7 +111,13 @@ class NexusHandsFreeService : Service() {
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
                         listening = false
-                        if (!destroyed && !processing) main.postDelayed({ startListening() }, 650)
+                        if (!destroyed && !processing) {
+                            // SpeechRecognizer instances can become stale after repeated no-match,
+                            // timeout, network or service errors. Recreate instead of reusing a dead client.
+                            val delay = (500L shl recognizerRetryCount.coerceAtMost(3)).coerceAtMost(5000L)
+                            recognizerRetryCount = (recognizerRetryCount + 1).coerceAtMost(4)
+                            main.postDelayed({ if (!destroyed && !processing) createRecognizer() }, delay)
+                        }
                     }
                     override fun onResults(results: android.os.Bundle?) {
                         listening = false
