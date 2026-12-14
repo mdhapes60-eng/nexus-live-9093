@@ -163,8 +163,14 @@ class GeminiLiveSession(
                 main.removeCallbacks(setupTimeout)
                 stopAudioPipelines()
                 running.set(false)
-                if (code != 1000 && reason.isNotBlank()) postError("Live সংযোগ বন্ধ হয়েছে ($code): $reason")
-                postStatus("Live সেশন বন্ধ")
+                val detail = "WebSocket বন্ধ • Code $code" + if (reason.isNotBlank()) " • $reason" else ""
+                if (!setupCompleted) {
+                    postStatus("সার্ভার সেটআপের আগেই সংযোগ বন্ধ করেছে")
+                    postError("Gemini Live setupComplete পাঠানোর আগে সংযোগ বন্ধ করেছে। $detail")
+                } else {
+                    postStatus("Live সেশন বন্ধ • Code $code")
+                    if (code != 1000 || reason.isNotBlank()) postError("Live সংযোগ বন্ধ হয়েছে। $detail")
+                }
             }
         })
     }
