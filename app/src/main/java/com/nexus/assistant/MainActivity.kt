@@ -113,16 +113,31 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
  var transcript by remember{mutableStateOf("")}
  var reply by remember{mutableStateOf("")}
  var tts by remember{mutableStateOf<TextToSpeech?>(null)}
+ var liveSession by remember{mutableStateOf<GeminiLiveSession?>(null)}
+ var liveStatus by remember{mutableStateOf("Gemini Live এখন বন্ধ")}
+ var liveInput by remember{mutableStateOf("")}
+ var liveOutput by remember{mutableStateOf("")}
+ var voiceName by remember{mutableStateOf("Kore")}
  val scope=rememberCoroutineScope()
  val recognizer=remember{if(SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null}
- val launchPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-  if(granted&&recognizer!=null){val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"bn-BD");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)};recognizer.startListening(i);listening=true;status="শুনছি…"}
-  else status=if(!granted)"মাইক্রোফোন অনুমতি দেওয়া হয়নি" else "এই ফোনে Speech Recognition পাওয়া যায়নি"
+ fun connectLive(){
+  if(liveSession!=null)return
+  liveInput="";liveOutput=""
+  val session=GeminiLiveSession(context,voiceName,
+   onStatus={liveStatus=it},
+   onTranscript={text,isInput->if(isInput)liveInput=(liveInput+" "+text).trim() else liveOutput=(liveOutput+" "+text).trim()},
+   onError={liveStatus="ত্রুটি: $it"})
+  liveSession=session
+  session.connect()
+ }
+ fun stopLive(){liveSession?.stop();liveSession=null;liveStatus="Gemini Live বন্ধ"}
+ val livePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+  if(granted)connectLive() else liveStatus="লাইভ কথোপকথনের জন্য মাইক্রোফোন অনুমতি প্রয়োজন"
  }
  DisposableEffect(Unit){
   val engine=TextToSpeech(context){result->if(result==TextToSpeech.SUCCESS){tts?.language=Locale("bn","BD")}}
   tts=engine
-  onDispose{recognizer?.destroy();engine.stop();engine.shutdown();tts=null}
+  onDispose{liveSession?.stop();recognizer?.destroy();engine.stop();engine.shutdown();tts=null}
  }
  DisposableEffect(recognizer){
   if(recognizer!=null)recognizer.setRecognitionListener(object:RecognitionListener{
@@ -157,21 +172,45 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
   if(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
    val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"bn-BD");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)}
    recognizer.startListening(i);listening=true;status="শুনছি…"
-  }else launchPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+  }else livePermission.launch(android.Manifest.permission.RECORD_AUDIO)
  }
- Column(Modifier.fillMaxSize().padding(horizontal=18.dp),horizontalAlignment=Alignment.CenterHorizontally){
+ Column(Modifier.fillMaxSize().padding(horizontal=18.dp).verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally){
   Header("LIVE VOICE • BENGALI")
-  Spacer(Modifier.weight(0.5f))
-  Box(Modifier.size(176.dp).background(Brush.radialGradient(listOf(Violet.copy(alpha=if(listening).9f else .55f),Color(0xFF321A5C),Ink)),CircleShape),contentAlignment=Alignment.Center){Icon(Icons.Default.GraphicEq,null,tint=Color.White,modifier=Modifier.size(76.dp))}
-  Spacer(Modifier.height(18.dp));Text("NEXUS Voice",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold);Text(status,color=Muted,fontSize=12.sp)
-  if(transcript.isNotBlank())Column(Modifier.fillMaxWidth().padding(top=18.dp).background(Panel,RoundedCornerShape(16.dp)).padding(13.dp)){Text("তুমি বলেছ",color=Violet,fontSize=11.sp);Text(transcript,color=Color.White)}
-  if(reply.isNotBlank())Column(Modifier.fillMaxWidth().padding(top=10.dp).background(Panel,RoundedCornerShape(16.dp)).padding(13.dp)){Text("NEXUS",color=Violet,fontSize=11.sp);Text(reply,color=Color.White)}
-  Spacer(Modifier.weight(0.5f))
+  Column(Modifier.fillMaxWidth().padding(top=10.dp).background(Panel,RoundedCornerShape(18.dp)).padding(14.dp)){
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.weight(1f)){
+     Text("GEMINI REAL-TIME LIVE",color=Violet,fontWeight=FontWeight.Bold,fontSize=12.sp)
+     Text(liveStatus,color=Muted,fontSize=11.sp)
+    }
+    Icon(Icons.Default.GraphicEq,null,tint=Violet,modifier=Modifier.size(28.dp))
+   }
+   Spacer(Modifier.height(10.dp))
+   Text("ভয়েস নির্বাচন",color=Color.White,fontSize=12.sp)
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf("Kore","Aoede","Leda","Zephyr").forEach{v->FilterChip(selected=voiceName==v,onClick={voiceName=v},label={Text(v)},enabled=liveSession==null)}
+   }
+   Button(onClick={
+    if(liveSession!=null)stopLive()
+    else if(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)connectLive()
+    else livePermission.launch(android.Manifest.permission.RECORD_AUDIO)
+   },modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=if(liveSession!=null)Color(0xFF5A3448) else Violet)){
+    Icon(if(liveSession!=null)Icons.Default.CallEnd else Icons.Default.Waves,null);Spacer(Modifier.width(8.dp));Text(if(liveSession!=null)"Live Call বন্ধ করো" else "Gemini Live শুরু করো")
+   }
+   if(liveInput.isNotBlank()){Text("তুমি বলছ",color=Violet,fontSize=11.sp);Text(liveInput,color=Color.White,fontSize=13.sp,modifier=Modifier.padding(bottom=7.dp))}
+   if(liveOutput.isNotBlank()){Text("NEXUS বলছে",color=Violet,fontSize=11.sp);Text(liveOutput,color=Color.White,fontSize=13.sp)}
+   Text("এই মোডে মাইক্রোফোন থেকে ১৬ kHz অডিও পাঠানো এবং AI-এর ২৪ kHz অডিও সরাসরি শোনার ব্যবস্থা আছে। API ব্যবহার অনুযায়ী চার্জ/কোটা লাগতে পারে।",color=Muted,fontSize=10.sp,modifier=Modifier.padding(top=8.dp))
+  }
+  Spacer(Modifier.height(18.dp))
+  Box(Modifier.size(132.dp).background(Brush.radialGradient(listOf(Violet.copy(alpha=if(listening).9f else .55f),Color(0xFF321A5C),Ink)),CircleShape),contentAlignment=Alignment.Center){Icon(Icons.Default.GraphicEq,null,tint=Color.White,modifier=Modifier.size(62.dp))}
+  Spacer(Modifier.height(12.dp));Text("Fallback Voice",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Text(status,color=Muted,fontSize=12.sp)
+  if(transcript.isNotBlank())Column(Modifier.fillMaxWidth().padding(top=12.dp).background(Panel,RoundedCornerShape(16.dp)).padding(13.dp)){Text("তুমি বলেছ",color=Violet,fontSize=11.sp);Text(transcript,color=Color.White)}
+  if(reply.isNotBlank())Column(Modifier.fillMaxWidth().padding(top=8.dp).background(Panel,RoundedCornerShape(16.dp)).padding(13.dp)){Text("NEXUS",color=Violet,fontSize=11.sp);Text(reply,color=Color.White)}
+  Spacer(Modifier.height(12.dp))
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
    Button(onClick={if(listening){recognizer?.stopListening();listening=false;status="শোনা বন্ধ"}else startListening()},enabled=!busy,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Violet)){Icon(if(listening)Icons.Default.Stop else Icons.Default.Mic,null);Spacer(Modifier.width(7.dp));Text(if(listening)"থামাও" else "কথা বলো")}
    OutlinedButton(onClick={recognizer?.cancel();tts?.stop();listening=false;busy=false;status="ভয়েস সেশন বন্ধ"},modifier=Modifier.weight(1f)){Icon(Icons.Default.CallEnd,null);Spacer(Modifier.width(6.dp));Text("বন্ধ")}
   }
-  Text("এটি পালাক্রমে Speech-to-Text ও AI Voice Reply ব্যবহার করে; এখনো পূর্ণ ডুপ্লেক্স লাইভ কল নয়।",color=Muted,fontSize=10.sp,modifier=Modifier.padding(vertical=14.dp))
+  Text("Fallback মোডে Speech-to-Text ও AI Voice Reply পালাক্রমে কাজ করে।",color=Muted,fontSize=10.sp,modifier=Modifier.padding(vertical=14.dp))
  }
 }
 
