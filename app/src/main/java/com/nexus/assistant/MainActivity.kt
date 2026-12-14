@@ -157,7 +157,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    Spacer(Modifier.width(8.dp))
    Text(if (enabled) "Hands-free বন্ধ করো" else "Hands-free চালু করো")
   }
-  Text("চালু থাকলে স্ক্রিন বন্ধ বা অন্য অ্যাপে থাকলেও wake phrase শোনার চেষ্টা করবে। NEXUS কথা বলার সময় কথা শুরু করলে উত্তর থামিয়ে শুনবে। মাইক্রোফোন ব্যবহারের স্থায়ী নোটিফিকেশন থাকবে।", color = Muted, fontSize = 10.sp)
+  Text("চালু থাকলে স্ক্রিন বন্ধ বা অন্য অ্যাপে থাকলেও wake phrase শোনার চেষ্টা করবে। NEXUS কথা বলার সময় কথা শুরু করলে উত্তর থামিয়ে শোনার চেষ্টা করবে। মাইক্রোফোন ব্যবহারের স্থায়ী নোটিফিকেশন থাকবে।", color = Muted, fontSize = 10.sp)
  }
 }
 
