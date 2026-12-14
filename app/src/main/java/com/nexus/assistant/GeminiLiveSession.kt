@@ -245,14 +245,14 @@ class GeminiLiveSession(
                 .build()
 
             if (output.state != AudioTrack.STATE_INITIALIZED) {
-                input.release()
+                audioInput.release()
                 output.release()
                 throw IllegalStateException("স্পিকার AudioTrack প্রস্তুত হয়নি")
             }
             recorder = audioInput
             player = output
             if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
+                echoCanceler = AcousticEchoCanceler.create(audioInput.audioSessionId)?.apply { enabled = true }
             }
             output.play()
             audioInput.startRecording()
