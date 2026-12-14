@@ -46,6 +46,9 @@ object KeyVault {
 }
 
 object AiClient {
+    @Volatile private var activeStreamConnection: HttpURLConnection? = null
+
+    fun cancelCurrentStream() { activeStreamConnection?.disconnect() }
     val providers = listOf("Auto", "Gemini", "Groq", "OpenAI", "Claude", "Grok", "OpenRouter")
     private data class Endpoint(val base: String, val fixedModel: String? = null)
 
@@ -174,6 +177,7 @@ object AiClient {
             setRequestProperty("Accept", "text/event-stream")
             headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
+        activeStreamConnection = conn
         try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) {
@@ -191,7 +195,10 @@ object AiClient {
                     if (piece is String && piece.isNotEmpty()) onChunk(piece)
                 }
             }
-        } finally { conn.disconnect() }
+        } finally {
+            if (activeStreamConnection === conn) activeStreamConnection = null
+            conn.disconnect()
+        }
     }
 
     private fun askGemini(key: String, prompt: String): String {
