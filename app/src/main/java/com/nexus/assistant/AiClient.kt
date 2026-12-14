@@ -74,7 +74,7 @@ object AiClient {
         val models = discoverGeminiModels(key).sortedBy { priority(it) }
         val candidates = (models + listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")).distinct()
         var last = "কোনো Gemini মডেল পাওয়া যায়নি।"
-        for (model in candidates.take(8)) try {
+        for (model in candidates.take(3)) try {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
             val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             return request(url, body, emptyMap()) { json ->
@@ -89,7 +89,7 @@ object AiClient {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key").openConnection() as HttpURLConnection)
-            conn.connectTimeout = 10000; conn.readTimeout = 12000
+            conn.connectTimeout = 3500; conn.readTimeout = 5000
             if (conn.responseCode !in 200..299) emptyList() else {
                 val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: JSONArray()
                 buildList {
@@ -120,7 +120,7 @@ object AiClient {
             else -> listOf("openrouter/auto")
         }
         var last = "কোনো মডেল পাওয়া যায়নি।"
-        for (model in (models + fallback).distinct().take(8)) try {
+        for (model in (fallback + models).distinct().take(3)) try {
             val body = JSONObject().put("model", model).put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", "তুমি Nexus, একজন সহায়ক বাংলা AI assistant। সংক্ষিপ্ত, পরিষ্কার ও সত্যনিষ্ঠ উত্তর দাও।"))
                 .put(JSONObject().put("role", "user").put("content", prompt)))
@@ -140,7 +140,7 @@ object AiClient {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL("$base/models").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 9000; readTimeout = 12000
+                requestMethod = "GET"; connectTimeout = 3500; readTimeout = 5000
                 setRequestProperty("Authorization", "Bearer $key")
             }
             if (conn.responseCode !in 200..299) return emptyList()
@@ -198,7 +198,7 @@ object AiClient {
 
     private fun <T> request(url: URL, body: JSONObject, headers: Map<String, String>, parse: (JSONObject) -> T): T {
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 50000; doOutput = true
+            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 18000; doOutput = true
             setRequestProperty("Content-Type", "application/json")
             headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
