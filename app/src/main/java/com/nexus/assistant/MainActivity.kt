@@ -38,11 +38,12 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
 
 @Composable fun NexusApp(context:Context){
  var selected by remember{mutableIntStateOf(0)}
+ var activeChatId by remember{mutableStateOf(loadSessions(context).firstOrNull()?.id ?: newSession().id)}
  val tabs=listOf("Home","Chat","Voice","History","Settings")
  MaterialTheme(colorScheme=darkColorScheme(background=Ink,surface=Panel,primary=Violet,onBackground=Color.White,onSurface=Color.White)){
   Scaffold(containerColor=Ink,bottomBar={NavigationBar(containerColor=Panel){val icons=listOf(Icons.Default.Home,Icons.Default.Chat,Icons.Default.Mic,Icons.Default.History,Icons.Default.Settings)
    tabs.forEachIndexed{i,label->NavigationBarItem(selected=selected==i,onClick={selected=i},icon={Icon(icons[i],label)},label={Text(label,fontSize=10.sp)},colors=NavigationBarItemDefaults.colors(selectedIconColor=Violet,selectedTextColor=Color.White,indicatorColor=Violet.copy(alpha=.18f),unselectedIconColor=Muted))}}}){padding->
-   Box(Modifier.fillMaxSize().padding(padding)){when(selected){0->HomeScreen({selected=1},{selected=2});1->ChatScreen(context);2->VoiceScreen();3->HistoryScreen(context);else->SettingsScreen(context)}}
+   Box(Modifier.fillMaxSize().padding(padding)){when(selected){0->HomeScreen({selected=1},{selected=2});1->ChatScreen(context,activeChatId){val s=newSession();val all=loadSessions(context).toMutableList();all.add(0,s);saveSessions(context,all);activeChatId=s.id};2->VoiceScreen();3->HistoryScreen(context){id->activeChatId=id;selected=1};else->SettingsScreen(context)}}
   }
  }
 }
@@ -57,62 +58,43 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
 }}
 @Composable private fun FeatureCard(title:String,detail:String,icon:androidx.compose.ui.graphics.vector.ImageVector,action:()->Unit){Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp).background(Panel,RoundedCornerShape(18.dp)).clickable{action()}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(icon,null,tint=Violet,modifier=Modifier.size(28.dp));Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(title,color=Color.White,fontWeight=FontWeight.SemiBold);Text(detail,color=Muted,fontSize=12.sp)};Icon(Icons.Default.ChevronRight,null,tint=Muted)}}
 
-private data class ChatLine(val role:String,val text:String)
-private fun loadChat(context:Context):List<ChatLine>{return try{val a=JSONArray(context.getSharedPreferences("nexus_chat",0).getString("lines","[]"));(0 until a.length()).map{val o=a.getJSONObject(it);ChatLine(o.getString("role"),o.getString("text"))}}catch(_:Exception){emptyList()}}
-private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lines.takeLast(100).forEach{a.put(JSONObject().put("role",it.role).put("text",it.text))};context.getSharedPreferences("nexus_chat",0).edit().putString("lines",a.toString()).apply()}
+private data class ChatLine(val role:String,val text:String,val time:Long=System.currentTimeMillis())
+private data class ChatSession(val id:String,val title:String,val lines:List<ChatLine>,val updated:Long=System.currentTimeMillis())
+private fun newSession()=ChatSession(java.util.UUID.randomUUID().toString(),"নতুন চ্যাট",emptyList())
+private fun stamp(t:Long)=java.text.SimpleDateFormat("dd MMM, HH:mm",java.util.Locale("bn","BD")).format(java.util.Date(t))
+private fun loadSessions(c:Context):List<ChatSession>{return try{val raw=c.getSharedPreferences("nexus_sessions",0).getString("data",null);if(raw!=null){val a=JSONArray(raw);(0 until a.length()).map{i->val o=a.getJSONObject(i);val x=o.optJSONArray("lines")?:JSONArray();ChatSession(o.getString("id"),o.optString("title","নতুন চ্যাট"),(0 until x.length()).map{n->val l=x.getJSONObject(n);ChatLine(l.optString("role"),l.optString("text"),l.optLong("time",System.currentTimeMillis()))},o.optLong("updated",System.currentTimeMillis()))}}else{val a=JSONArray(c.getSharedPreferences("nexus_chat",0).getString("lines","[]"));val l=(0 until a.length()).map{i->val o=a.getJSONObject(i);ChatLine(o.getString("role"),o.getString("text"))};if(l.isEmpty())emptyList() else listOf(ChatSession("legacy","আগের কথোপকথন",l))}}catch(_:Exception){emptyList()}}
+private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take(40).forEach{v->val l=JSONArray();v.lines.takeLast(120).forEach{x->l.put(JSONObject().put("role",x.role).put("text",x.text).put("time",x.time))};a.put(JSONObject().put("id",v.id).put("title",v.title).put("updated",v.updated).put("lines",l))};c.getSharedPreferences("nexus_sessions",0).edit().putString("data",a.toString()).apply()}
 
-@Composable private fun ChatScreen(context:Context){
- val lines= remember { mutableStateListOf<ChatLine>().also{it.addAll(loadChat(context))} }
- var draft by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")}
- var generationJob by remember{mutableStateOf<Job?>(null)}
- val scope= rememberCoroutineScope()
- val listState=androidx.compose.foundation.lazy.rememberLazyListState()
- LaunchedEffect(lines.size, lines.lastOrNull()?.text){ if(lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex) }
+@Composable private fun ChatScreen(context:Context,chatId:String,onNew:()->Unit){
+ val sessions=remember{mutableStateListOf<ChatSession>().also{it.addAll(loadSessions(context))}}
+ var active by remember(chatId){mutableStateOf(chatId)};LaunchedEffect(chatId){active=chatId}
+ var draft by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")};var job by remember{mutableStateOf<Job?>(null)}
+ var editIndex by remember{mutableIntStateOf(-1)};var editText by remember{mutableStateOf("")}
+ val scope=rememberCoroutineScope();val current=sessions.firstOrNull{it.id==active}?:newSession()
+ val lines=remember(active){mutableStateListOf<ChatLine>().also{it.addAll(current.lines)}}
+ fun persist(){val title=lines.firstOrNull{it.role=="user"}?.text?.take(30)?.ifBlank{current.title}?:current.title;val s=ChatSession(active,title,lines.toList(),System.currentTimeMillis());val i=sessions.indexOfFirst{it.id==active};if(i>=0)sessions[i]=s else sessions.add(0,s);saveSessions(context,sessions.sortedByDescending{it.updated})}
+ fun generate(prompt:String,addUser:Boolean){if(busy)return;error="";if(addUser)lines.add(ChatLine("user",prompt));lines.add(ChatLine("assistant",""));persist();busy=true;job=scope.launch{try{val provider=context.getSharedPreferences("nexus_settings",0).getString("provider","Auto")?:"Auto";val history=lines.dropLast(1).takeLast(10).joinToString("\n"){(if(it.role=="user")"User: " else "NEXUS: ")+it.text}.takeLast(8000);val answer=withContext(Dispatchers.IO){AiClient.askStreaming(context,provider,history){piece->android.os.Handler(android.os.Looper.getMainLooper()).post{if(lines.lastOrNull()?.role=="assistant")lines[lines.lastIndex]=lines.last().copy(text=lines.last().text+piece)}}};if(lines.lastOrNull()?.role=="assistant")lines[lines.lastIndex]=lines.last().copy(text=answer);persist()}catch(e:Exception){if(lines.lastOrNull()?.role=="assistant"&&lines.last().text.isBlank())lines.removeAt(lines.lastIndex);error=if(e is CancellationException)"উত্তর তৈরি থামানো হয়েছে।" else e.message?:"উত্তর পাওয়া যায়নি।";persist()}finally{busy=false;job=null}}}
+ val list=androidx.compose.foundation.lazy.rememberLazyListState()
+ LaunchedEffect(lines.size,lines.lastOrNull()?.text){if(lines.isNotEmpty())list.animateScrollToItem(lines.lastIndex)}
  Column(Modifier.fillMaxSize()){
-  Header("AI CONVERSATION")
-  LazyColumn(state=listState,modifier=Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),reverseLayout=false,contentPadding=PaddingValues(vertical=8.dp)){
-   if(lines.isEmpty()) item{Box(Modifier.fillMaxWidth().padding(top=90.dp),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.Forum,null,tint=Violet,modifier=Modifier.size(48.dp));Spacer(Modifier.height(12.dp));Text("Nexus-এর সঙ্গে কথা শুরু করো",color=Color.White,fontWeight=FontWeight.Bold);Text("Settings-এ Gemini বা Groq API Key যোগ করো",color=Muted,fontSize=12.sp)}}}
-   items(lines){line->Row(Modifier.fillMaxWidth().padding(vertical=5.dp),horizontalArrangement=if(line.role=="user")Arrangement.End else Arrangement.Start,verticalAlignment=Alignment.Bottom){Column(Modifier.widthIn(max=310.dp).background(if(line.role=="user")Color(0xFF38245B) else Panel,RoundedCornerShape(18.dp)).padding(13.dp)){Text(if(line.role=="user")"তুমি" else "NEXUS",color=Violet,fontSize=10.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(4.dp));Text(line.text,color=Color.White,fontSize=14.sp);if(line.text.isNotBlank())TextButton(onClick={val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS message",line.text))},contentPadding=PaddingValues(horizontal=2.dp,vertical=0.dp)){Icon(Icons.Default.ContentCopy,null,tint=Muted,modifier=Modifier.size(13.dp));Spacer(Modifier.width(4.dp));Text("কপি",color=Muted,fontSize=10.sp)}}}}
-   if(busy)item{Text("Nexus উত্তর তৈরি করছে…",color=Muted,modifier=Modifier.padding(12.dp))}
+  Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("NEXUS",color=Color.White,fontSize=25.sp,fontWeight=FontWeight.Black,letterSpacing=3.sp);Text(current.title,color=Muted,fontSize=11.sp,maxLines=1)};TextButton(onClick=onNew){Icon(Icons.Default.Add,null,tint=Violet);Text("নতুন",color=Violet)}}
+  LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),contentPadding=PaddingValues(vertical=8.dp)){
+   if(lines.isEmpty())item{Box(Modifier.fillMaxWidth().padding(top=80.dp),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.Forum,null,tint=Violet,modifier=Modifier.size(48.dp));Text("Nexus-এর সঙ্গে কথা শুরু করো",color=Color.White,fontWeight=FontWeight.Bold);Text("Settings-এ Gemini বা Groq API Key যোগ করো",color=Muted,fontSize=12.sp)}}}
+   items(lines.size){i->val line=lines[i];Row(Modifier.fillMaxWidth().padding(vertical=5.dp),horizontalArrangement=if(line.role=="user")Arrangement.End else Arrangement.Start){Column(Modifier.widthIn(max=310.dp).background(if(line.role=="user")Color(0xFF38245B) else Panel,RoundedCornerShape(18.dp)).padding(13.dp)){Text(if(line.role=="user")"তুমি" else "NEXUS",color=Violet,fontSize=10.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(4.dp));Text(line.text.ifBlank{if(busy&&i==lines.lastIndex)"উত্তর তৈরি হচ্ছে…" else ""},color=Color.White,fontSize=14.sp);Text(stamp(line.time),color=Muted,fontSize=9.sp);Row{if(line.text.isNotBlank())TextButton(onClick={val cb=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;cb.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS",line.text))},contentPadding=PaddingValues(2.dp)){Text("কপি",color=Muted,fontSize=10.sp)};if(line.role=="user"&&!busy)TextButton(onClick={editIndex=i;editText=line.text},contentPadding=PaddingValues(2.dp)){Text("সম্পাদনা",color=Violet,fontSize=10.sp)};if(line.role=="assistant"&&i==lines.lastIndex&&!busy)TextButton(onClick={val p=lines.take(i).lastOrNull{it.role=="user"}?.text;if(p!=null){lines.removeAt(i);persist();generate(p,false)}},contentPadding=PaddingValues(2.dp)){Text("আবার তৈরি",color=Violet,fontSize=10.sp)}}}}
+   }
    if(error.isNotBlank())item{Text(error,color=Color(0xFFFF8A8A),modifier=Modifier.padding(8.dp))}
   }
-  Row(Modifier.fillMaxWidth().padding(10.dp).background(Panel,RoundedCornerShape(24.dp)).padding(7.dp),verticalAlignment=Alignment.CenterVertically){
-   OutlinedTextField(value=draft,onValueChange={draft=it},modifier=Modifier.weight(1f),placeholder={Text("এখানে লিখো…",color=Muted)},maxLines=4,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=Violet,unfocusedBorderColor=Color.Transparent,focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=Violet))
-   if(busy) IconButton(onClick={
-    AiClient.cancelCurrentStream()
-    generationJob?.cancel()
-   }) { Icon(Icons.Default.Stop,"Stop generation",tint=Color(0xFFFF8A8A)) }
-   IconButton(enabled=!busy&&draft.isNotBlank(),onClick={
-    val prompt=draft.trim();draft="";error="";lines.add(ChatLine("user",prompt));saveChat(context,lines);busy=true
-    generationJob = scope.launch {
-     try {
-      val provider=context.getSharedPreferences("nexus_settings",0).getString("provider","Auto")?:"Auto"
-      val conversation=lines.takeLast(8).joinToString("\n"){line->(if(line.role=="user") "User: " else "NEXUS: ")+line.text}.takeLast(6000)
-      lines.add(ChatLine("assistant",""));saveChat(context,lines)
-      val answer=withContext(Dispatchers.IO){
-       AiClient.askStreaming(context,provider,conversation){ chunk ->
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-         val index=lines.lastIndex
-         if(index>=0 && lines[index].role=="assistant") lines[index]=lines[index].copy(text=lines[index].text+chunk)
-        }
-       }
-      }
-      if(lines.isNotEmpty() && lines.last().role=="assistant") lines[lines.lastIndex]=ChatLine("assistant",answer)
-      saveChat(context,lines)
-     }catch(e:Exception){
-      if(lines.isNotEmpty() && lines.last().role=="assistant" && lines.last().text.isBlank()) lines.removeAt(lines.lastIndex)
-      if(e is CancellationException) error="উত্তর তৈরি থামানো হয়েছে।"
-      else error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"
-     }
-     finally{busy=false;generationJob=null}
-    }
-   }){Icon(Icons.Default.Send,"Send",tint=if(!busy&&draft.isNotBlank())Violet else Muted)}
-  }
+  Row(Modifier.fillMaxWidth().padding(10.dp).background(Panel,RoundedCornerShape(24.dp)).padding(7.dp),verticalAlignment=Alignment.CenterVertically){OutlinedTextField(value=draft,onValueChange={draft=it},modifier=Modifier.weight(1f),placeholder={Text("এখানে লিখো…",color=Muted)},maxLines=4,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=Violet,unfocusedBorderColor=Color.Transparent,focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=Violet));if(busy)IconButton(onClick={AiClient.cancelCurrentStream();job?.cancel()}){Icon(Icons.Default.Stop,"Stop",tint=Color(0xFFFF8A8A))};IconButton(enabled=!busy&&draft.isNotBlank(),onClick={val p=draft.trim();draft="";generate(p,true)}){Icon(Icons.Default.Send,"Send",tint=Violet)}}
  }
+ if(editIndex>=0)AlertDialog(onDismissRequest={editIndex=-1},title={Text("মেসেজ সম্পাদনা")},text={OutlinedTextField(value=editText,onValueChange={editText=it},modifier=Modifier.fillMaxWidth(),minLines=2)},confirmButton={TextButton(onClick={val n=editIndex;if(editText.isNotBlank()&&n in lines.indices){while(lines.size>n)lines.removeAt(lines.lastIndex);val p=editText.trim();lines.add(ChatLine("user",p));persist();editIndex=-1;generate(p,false)}else editIndex=-1}){Text("সম্পাদনা করে পাঠাও")}},dismissButton={TextButton(onClick={editIndex=-1}){Text("বাতিল")}})
 }
-
-@Composable private fun HistoryScreen(context:Context){val lines= remember { loadChat(context) };Column(Modifier.fillMaxSize()){Header("CONVERSATION HISTORY");if(lines.isEmpty())Text("এখনো কোনো কথোপকথন নেই।",color=Muted,modifier=Modifier.padding(22.dp)) else LazyColumn{items(lines){line->Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=5.dp).background(Panel,RoundedCornerShape(14.dp)).padding(13.dp)){Text(if(line.role=="user")"তুমি" else "NEXUS",color=Violet,fontSize=11.sp);Text(line.text,color=Color.White,maxLines=3)}}}}}
-
+@Composable private fun HistoryScreen(context:Context,onOpen:(String)->Unit){
+ val sessions=remember{mutableStateListOf<ChatSession>().also{it.addAll(loadSessions(context))}};var rename by remember{mutableStateOf<String?>(null)};var name by remember{mutableStateOf("")};var delete by remember{mutableStateOf<String?>(null)}
+ Column(Modifier.fillMaxSize()){Header("CONVERSATION HISTORY");Row(Modifier.fillMaxWidth().padding(horizontal=18.dp),horizontalArrangement=Arrangement.End){TextButton(onClick={val s=newSession();sessions.add(0,s);saveSessions(context,sessions);onOpen(s.id)}){Icon(Icons.Default.Add,null);Text("নতুন চ্যাট")}}
+ if(sessions.isEmpty())Text("এখনো কোনো কথোপকথন নেই।",color=Muted,modifier=Modifier.padding(22.dp))else LazyColumn{items(sessions){s->Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp).background(Panel,RoundedCornerShape(15.dp)).clickable{onOpen(s.id)}.padding(13.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(s.title,color=Color.White,fontWeight=FontWeight.SemiBold,maxLines=1);Text("${s.lines.size}টি মেসেজ • ${stamp(s.updated)}",color=Muted,fontSize=10.sp);Text(s.lines.lastOrNull()?.text.orEmpty(),color=Muted,fontSize=11.sp,maxLines=1)};IconButton(onClick={rename=s.id;name=s.title}){Icon(Icons.Default.Edit,null,tint=Violet)};IconButton(onClick={delete=s.id}){Icon(Icons.Default.Delete,null,tint=Color(0xFFFF8A8A))}}}}}
+ if(rename!=null)AlertDialog(onDismissRequest={rename=null},title={Text("চ্যাটের নাম পরিবর্তন")},text={OutlinedTextField(value=name,onValueChange={name=it},singleLine=true)},confirmButton={TextButton(onClick={val i=sessions.indexOfFirst{it.id==rename};if(i>=0)sessions[i]=sessions[i].copy(title=name.trim().ifBlank{"নতুন চ্যাট"});saveSessions(context,sessions);rename=null}){Text("সংরক্ষণ")}},dismissButton={TextButton(onClick={rename=null}){Text("বাতিল")}})
+ if(delete!=null)AlertDialog(onDismissRequest={delete=null},title={Text("চ্যাট মুছবে?")},text={Text("এই কথোপকথনটি মুছে যাবে।")},confirmButton={TextButton(onClick={sessions.removeAll{it.id==delete};saveSessions(context,sessions);delete=null}){Text("মুছে ফেলো")}},dismissButton={TextButton(onClick={delete=null}){Text("বাতিল")}})
+}
 @Composable private fun VoiceScreen(){Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){Header("LIVE VOICE • BENGALI");Spacer(Modifier.weight(1f));Box(Modifier.size(180.dp).background(Brush.radialGradient(listOf(Violet.copy(alpha=.65f),Color(0xFF321A5C),Ink)),CircleShape),contentAlignment=Alignment.Center){Icon(Icons.Default.GraphicEq,null,tint=Color.White,modifier=Modifier.size(76.dp))};Spacer(Modifier.height(22.dp));Text("লাইভ কথোপকথন",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold);Text("লাইভ ভয়েস ইঞ্জিন পরবর্তী ধাপে যুক্ত হবে",color=Muted,fontSize=13.sp);Spacer(Modifier.weight(1f))}}
 
 @Composable private fun SettingsScreen(context:Context){
