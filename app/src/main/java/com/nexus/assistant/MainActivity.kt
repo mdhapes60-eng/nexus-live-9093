@@ -1,9 +1,17 @@
 package com.nexus.assistant
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,7 +52,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  MaterialTheme(colorScheme=darkColorScheme(background=Ink,surface=Panel,primary=Violet,onBackground=Color.White,onSurface=Color.White)){
   Scaffold(containerColor=Ink,bottomBar={NavigationBar(containerColor=Panel){val icons=listOf(Icons.Default.Home,Icons.Default.Chat,Icons.Default.Mic,Icons.Default.History,Icons.Default.Settings)
    tabs.forEachIndexed{i,label->NavigationBarItem(selected=selected==i,onClick={selected=i},icon={Icon(icons[i],label)},label={Text(label,fontSize=10.sp)},colors=NavigationBarItemDefaults.colors(selectedIconColor=Violet,selectedTextColor=Color.White,indicatorColor=Violet.copy(alpha=.18f),unselectedIconColor=Muted))}}}){padding->
-   Box(Modifier.fillMaxSize().padding(padding)){when(selected){0->HomeScreen({selected=1},{selected=2});1->ChatScreen(context,activeChatId){val s=newSession();val all=loadSessions(context).toMutableList();all.add(0,s);saveSessions(context,all);activeChatId=s.id};2->VoiceScreen();3->HistoryScreen(context){id->activeChatId=id;selected=1};else->SettingsScreen(context)}}
+   Box(Modifier.fillMaxSize().padding(padding)){when(selected){0->HomeScreen({selected=1},{selected=2});1->ChatScreen(context,activeChatId){val s=newSession();val all=loadSessions(context).toMutableList();all.add(0,s);saveSessions(context,all);activeChatId=s.id};2->VoiceScreen(context);3->HistoryScreen(context){id->activeChatId=id;selected=1};else->SettingsScreen(context)}}
   }
  }
 }
@@ -95,7 +104,74 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
  if(rename!=null)AlertDialog(onDismissRequest={rename=null},title={Text("চ্যাটের নাম পরিবর্তন")},text={OutlinedTextField(value=name,onValueChange={name=it},singleLine=true)},confirmButton={TextButton(onClick={val i=sessions.indexOfFirst{it.id==rename};if(i>=0)sessions[i]=sessions[i].copy(title=name.trim().ifBlank{"নতুন চ্যাট"});saveSessions(context,sessions);rename=null}){Text("সংরক্ষণ")}},dismissButton={TextButton(onClick={rename=null}){Text("বাতিল")}})
  if(delete!=null)AlertDialog(onDismissRequest={delete=null},title={Text("চ্যাট মুছবে?")},text={Text("এই কথোপকথনটি মুছে যাবে।")},confirmButton={TextButton(onClick={sessions.removeAll{it.id==delete};saveSessions(context,sessions);delete=null}){Text("মুছে ফেলো")}},dismissButton={TextButton(onClick={delete=null}){Text("বাতিল")}})
 }
-@Composable private fun VoiceScreen(){Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){Header("LIVE VOICE • BENGALI");Spacer(Modifier.weight(1f));Box(Modifier.size(180.dp).background(Brush.radialGradient(listOf(Violet.copy(alpha=.65f),Color(0xFF321A5C),Ink)),CircleShape),contentAlignment=Alignment.Center){Icon(Icons.Default.GraphicEq,null,tint=Color.White,modifier=Modifier.size(76.dp))};Spacer(Modifier.height(22.dp));Text("লাইভ কথোপকথন",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold);Text("লাইভ ভয়েস ইঞ্জিন পরবর্তী ধাপে যুক্ত হবে",color=Muted,fontSize=13.sp);Spacer(Modifier.weight(1f))}}
+@Composable private fun VoiceScreen(context:Context){
+ var status by remember{mutableStateOf("শুরু করতে মাইক্রোফোন বোতাম চাপো")}
+ var listening by remember{mutableStateOf(false)}
+ var busy by remember{mutableStateOf(false)}
+ var transcript by remember{mutableStateOf("")}
+ var reply by remember{mutableStateOf("")}
+ var tts by remember{mutableStateOf<TextToSpeech?>(null)}
+ val scope=rememberCoroutineScope()
+ val recognizer=remember{if(SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null}
+ val launchPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+  if(granted&&recognizer!=null){val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"bn-BD");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)};recognizer.startListening(i);listening=true;status="শুনছি…"}
+  else status=if(!granted)"মাইক্রোফোন অনুমতি দেওয়া হয়নি" else "এই ফোনে Speech Recognition পাওয়া যায়নি"
+ }
+ DisposableEffect(Unit){
+  val engine=TextToSpeech(context){result->if(result==TextToSpeech.SUCCESS){tts?.language=Locale("bn","BD")}}
+  tts=engine
+  onDispose{recognizer?.destroy();engine.stop();engine.shutdown();tts=null}
+ }
+ DisposableEffect(recognizer){
+  if(recognizer!=null)recognizer.setRecognitionListener(object:RecognitionListener{
+   override fun onReadyForSpeech(params:Bundle?){status="তোমার কথা শুনছি"}
+   override fun onBeginningOfSpeech(){status="শুনছি…"}
+   override fun onRmsChanged(rmsdB:Float){}
+   override fun onBufferReceived(buffer:ByteArray?){}
+   override fun onEndOfSpeech(){listening=false;status="কথা বুঝে নিচ্ছি…"}
+   override fun onError(error:Int){listening=false;if(!busy)status="ভয়েস ইনপুট পাওয়া যায়নি (কোড $error)। আবার চেষ্টা করো।"}
+   override fun onResults(results:Bundle?){
+    val spoken=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+    listening=false
+    if(spoken.isBlank()){status="কথা বোঝা যায়নি। আবার বলো।";return}
+    transcript=spoken;busy=true;status="NEXUS উত্তর তৈরি করছে…";reply=""
+    scope.launch{
+     try{
+      val provider=context.getSharedPreferences("nexus_settings",0).getString("provider","Auto")?:"Auto"
+      val answer=withContext(Dispatchers.IO){AiClient.askStreaming(context,provider,spoken){piece->android.os.Handler(android.os.Looper.getMainLooper()).post{reply+=piece}}}
+      reply=answer;status="উত্তর প্রস্তুত"
+      val engine=tts
+      if(engine!=null){engine.language=Locale("bn","BD");engine.speak(answer,TextToSpeech.QUEUE_FLUSH,null,"nexus_voice_reply")}
+     }catch(e:Exception){status=e.message?: "উত্তর পাওয়া যায়নি"}finally{busy=false}
+    }
+   }
+   override fun onPartialResults(partialResults:Bundle?){}
+   override fun onEvent(eventType:Int,params:Bundle?){}
+  })
+  onDispose{recognizer?.setRecognitionListener(null)}
+ }
+ fun startListening(){
+  if(recognizer==null){status="এই ফোনে Speech Recognition পাওয়া যায়নি";return}
+  if(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+   val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"bn-BD");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)}
+   recognizer.startListening(i);listening=true;status="শুনছি…"
+  }else launchPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+ }
+ Column(Modifier.fillMaxSize().padding(horizontal=18.dp),horizontalAlignment=Alignment.CenterHorizontally){
+  Header("LIVE VOICE • BENGALI")
+  Spacer(Modifier.weight(0.5f))
+  Box(Modifier.size(176.dp).background(Brush.radialGradient(listOf(Violet.copy(alpha=if(listening).9f else .55f),Color(0xFF321A5C),Ink)),CircleShape),contentAlignment=Alignment.Center){Icon(Icons.Default.GraphicEq,null,tint=Color.White,modifier=Modifier.size(76.dp))}
+  Spacer(Modifier.height(18.dp));Text("NEXUS Voice",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold);Text(status,color=Muted,fontSize=12.sp)
+  if(transcript.isNotBlank())Column(Modifier.fillMaxWidth().padding(top=18.dp).background(Panel,RoundedCornerShape(16.dp)).padding(13.dp)){Text("তুমি বলেছ",color=Violet,fontSize=11.sp);Text(transcript,color=Color.White)}
+  if(reply.isNotBlank())Column(Modifier.fillMaxWidth().padding(top=10.dp).background(Panel,RoundedCornerShape(16.dp)).padding(13.dp)){Text("NEXUS",color=Violet,fontSize=11.sp);Text(reply,color=Color.White)}
+  Spacer(Modifier.weight(0.5f))
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+   Button(onClick={if(listening){recognizer?.stopListening();listening=false;status="শোনা বন্ধ"}else startListening()},enabled=!busy,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Violet)){Icon(if(listening)Icons.Default.Stop else Icons.Default.Mic,null);Spacer(Modifier.width(7.dp));Text(if(listening)"থামাও" else "কথা বলো")}
+   OutlinedButton(onClick={recognizer?.cancel();tts?.stop();listening=false;busy=false;status="ভয়েস সেশন বন্ধ"},modifier=Modifier.weight(1f)){Icon(Icons.Default.CallEnd,null);Spacer(Modifier.width(6.dp));Text("বন্ধ")}
+  }
+  Text("এটি পালাক্রমে Speech-to-Text ও AI Voice Reply ব্যবহার করে; এখনো পূর্ণ ডুপ্লেক্স লাইভ কল নয়।",color=Muted,fontSize=10.sp,modifier=Modifier.padding(vertical=14.dp))
+ }
+}
 
 @Composable private fun SettingsScreen(context:Context){
  val prefs=context.getSharedPreferences("nexus_settings",0)
