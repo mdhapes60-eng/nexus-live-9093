@@ -307,6 +307,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    if(saved)Text("API Keys Android Keystore দিয়ে এনক্রিপ্ট করে সংরক্ষণ করা হয়েছে।",color=Color(0xFF8FE0B0),fontSize=12.sp)
    Text("সমর্থিত সংযোগ: Gemini, Groq, OpenAI, Claude, Grok ও OpenRouter। প্রতিটি Provider-এর নিজস্ব API Key ও অনুমতি প্রয়োজন।",color=Muted,fontSize=11.sp)
   }}
+  item{GitHubSettingsCard(context)}
   item{SettingRow("Model Selection & Fallback","মডেল তালিকা API থেকে খোঁজা, বিকল্প মডেল ও Provider fallback")}
   item{SettingRow("Voice & Wake Word","Hey Nexus, voice selection and live mode — পরবর্তী ধাপ")}
   item{SettingRow("Phone Control & Permissions","Accessibility permission and safe service setup")}
@@ -316,6 +317,33 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
   item{SettingRow("Social Media Accounts","Authorized account connections — পরবর্তী ধাপ")}
  }
 }
+
+@Composable private fun GitHubSettingsCard(context: Context) {
+ var token by remember { mutableStateOf(KeyVault.read(context, "GitHub")) }
+ var status by remember { mutableStateOf("") }
+ var busy by remember { mutableStateOf(false) }
+ val scope = rememberCoroutineScope()
+ Column(Modifier.fillMaxWidth().padding(horizontal=18.dp, vertical=6.dp).background(Panel, RoundedCornerShape(18.dp)).padding(16.dp)) {
+  Text("GITHUB TOKEN • BUILD CENTER", color=Violet, fontWeight=FontWeight.Bold)
+  Text("নিজের GitHub account যুক্ত করে পরে repository ও APK build workflow চালানো যাবে। Token ডিভাইসে Android Keystore দিয়ে এনক্রিপ্ট থাকবে।", color=Muted, fontSize=11.sp)
+  Spacer(Modifier.height(10.dp))
+  OutlinedTextField(value=token, onValueChange={token=it;status=""}, modifier=Modifier.fillMaxWidth(), singleLine=true, placeholder={Text("github_pat_…")}, visualTransformation=PasswordVisualTransformation(), label={Text("Personal Access Token")})
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+   Button(onClick={KeyVault.save(context,"GitHub",token.trim());status=if(token.isBlank())"Token মুছে ফেলা হয়েছে।" else "Token নিরাপদে সংরক্ষিত হয়েছে।"}, colors=ButtonDefaults.buttonColors(containerColor=Violet)) { Text("Save Token") }
+   OutlinedButton(enabled=token.isNotBlank()&&!busy, onClick={
+    busy=true;status="GitHub account যাচাই হচ্ছে…"
+    scope.launch {
+     val result=withContext(Dispatchers.IO){try{GitHubTokenClient.verify(token.trim())}catch(e:Exception){"ব্যর্থ: ${e.message ?: "সংযোগ সমস্যা"}"}}
+     status=result
+     busy=false
+    }
+   }) { Text(if(busy)"যাচাই হচ্ছে…" else "Verify") }
+  }
+  if(status.isNotBlank()) Text(status,color=if(status.startsWith("Connected"))Color(0xFF8FE0B0) else Muted,fontSize=12.sp)
+  Text("Fine-grained token হলে Contents: Read and write, Actions: Read and write, Metadata: Read-only প্রয়োজন হতে পারে। Token কখনো চ্যাটে পাঠাবে না।",color=Muted,fontSize=10.sp)
+ }
+}
+
 @Composable private fun PhoneControlCard(context:Context){
  val component=ComponentName(context,NexusAccessibilityService::class.java).flattenToString()
  val enabled=Settings.Secure.getString(context.contentResolver,Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().split(':').any{it.equals(component,true)}
