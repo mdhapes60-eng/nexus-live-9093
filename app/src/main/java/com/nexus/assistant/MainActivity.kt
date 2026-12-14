@@ -125,7 +125,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
   if(liveSession!=null)return
   liveInput="";liveOutput=""
   val session=GeminiLiveSession(context,voiceName,
-   onStatus={liveStatus=it},
+   onStatus={value->liveStatus=value;if(value.startsWith("Live সেশন বন্ধ")||value.startsWith("সার্ভার সেটআপের আগেই সংযোগ বন্ধ করেছে")||value=="সংযোগ বিচ্ছিন্ন")liveSession=null},
    onTranscript={text,isInput->if(isInput)liveInput=(liveInput+" "+text).trim() else liveOutput=(liveOutput+" "+text).trim()},
    onError={liveStatus="ত্রুটি: $it"})
   liveSession=session
