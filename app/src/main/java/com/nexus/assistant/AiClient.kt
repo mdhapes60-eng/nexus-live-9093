@@ -46,113 +46,173 @@ object KeyVault {
 }
 
 object AiClient {
-    private const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+    val providers = listOf("Auto", "Gemini", "Groq", "OpenAI", "Claude", "Grok", "OpenRouter")
+    private data class Endpoint(val base: String, val fixedModel: String? = null)
 
-    fun ask(provider: String, key: String, prompt: String): String {
-        require(key.isNotBlank()) { "Settings থেকে $provider API Key যোগ করো।" }
-        return if (provider == "Groq") askGroq(key, prompt) else askGemini(key, prompt)
+    fun ask(context: Context, preferred: String, prompt: String): String {
+        val order = if (preferred == "Auto") providers.filter { it != "Auto" } else
+            listOf(preferred) + providers.filter { it != "Auto" && it != preferred }
+        val errors = mutableListOf<String>()
+        for (provider in order) {
+            val key = KeyVault.read(context, provider)
+            if (key.isBlank()) continue
+            try {
+                return when (provider) {
+                    "Gemini" -> askGemini(key, prompt)
+                    "Claude" -> askClaude(key, prompt)
+                    else -> askOpenAiCompatible(provider, key, prompt)
+                }
+            } catch (e: Exception) {
+                errors.add("$provider: ${e.message ?: "সংযোগ ব্যর্থ"}")
+            }
+        }
+        if (errors.isEmpty()) throw IllegalStateException("Settings-এ অন্তত একটি Provider-এর API Key যোগ করো।")
+        throw IllegalStateException("কোনো AI Provider উত্তর দিতে পারেনি। " + errors.joinToString(" | ").take(900))
     }
 
     private fun askGemini(key: String, prompt: String): String {
-        val models = discoverGeminiModels(key)
-        val candidates = (models.sortedBy { modelPriority(it) } + listOf(
-            "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"
-        )).distinct()
-        var lastError = "কোনো উপলভ্য Gemini generateContent মডেল পাওয়া যায়নি।"
-        for (model in candidates) {
-            try {
-                return postGemini(key, model, prompt)
-            } catch (e: Exception) {
-                lastError = e.message ?: "Gemini মডেল অনুপলভ্য: $model"
+        val models = discoverGeminiModels(key).sortedBy { priority(it) }
+        val candidates = (models + listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")).distinct()
+        var last = "কোনো Gemini মডেল পাওয়া যায়নি।"
+        for (model in candidates.take(8)) try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
+            val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            return request(url, body, emptyMap()) { json ->
+                val parts = json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                buildString { for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text")) }
             }
-        }
-        throw IllegalStateException("Gemini-এর কোনো উপলভ্য মডেল কাজ করেনি। শেষ ত্রুটি: $lastError")
+        } catch (e: Exception) { last = e.message ?: last }
+        throw IllegalStateException(last)
     }
 
-    private fun modelPriority(name: String): Int {
-        val n = name.lowercase()
-        return when {
-            "3.5-flash-lite" in n -> 0
-            "flash-lite" in n -> 1
-            "3.5-flash" in n -> 2
-            "2.5-flash" in n -> 3
-            "flash" in n -> 4
-            "pro" in n -> 5
-            else -> 10
-        }
-    }
-
-    private fun discoverGeminiModels(key: String): List<String> {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL("$GEMINI_BASE/models?key=$key").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 12000; readTimeout = 15000
-            }
-            if (connection.responseCode !in 200..299) return emptyList()
-            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-            val list = json.optJSONArray("models") ?: JSONArray()
+    private fun discoverGeminiModels(key: String): List<String> = try {
+        val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key").openConnection() as HttpURLConnection)
+        conn.connectTimeout = 10000; conn.readTimeout = 12000
+        try {
+            if (conn.responseCode !in 200..299) return emptyList()
+            val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: JSONArray()
             buildList {
-                for (i in 0 until list.length()) {
-                    val item = list.optJSONObject(i) ?: continue
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
                     val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
-                    val supportsGenerate = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
-                    val name = item.optString("name").removePrefix("models/")
-                    if (supportsGenerate && name.isNotBlank()) add(name)
+                    if ((0 until methods.length()).any { methods.optString(it) == "generateContent" })
+                        item.optString("name").removePrefix("models/").takeIf { it.isNotBlank() }?.let(::add)
                 }
             }
-        } catch (_: Exception) {
-            emptyList()
-        } finally {
-            connection?.disconnect()
-        }
-    }
+        } finally { conn.disconnect() }
+    } catch (_: Exception) { emptyList() }
 
-    private fun postGemini(key: String, model: String, prompt: String): String {
-        val endpoint = "$GEMINI_BASE/models/$model:generateContent?key=$key"
-        val body = JSONObject().put("contents", JSONArray().put(
-            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-        ))
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 45000
-            doOutput = true; setRequestProperty("Content-Type", "application/json")
+    private fun askOpenAiCompatible(provider: String, key: String, prompt: String): String {
+        val base = when (provider) {
+            "Groq" -> "https://api.groq.com/openai/v1"
+            "OpenAI" -> "https://api.openai.com/v1"
+            "Grok" -> "https://api.x.ai/v1"
+            "OpenRouter" -> "https://openrouter.ai/api/v1"
+            else -> throw IllegalArgumentException("অজানা Provider: $provider")
         }
-        try {
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-            val response = stream.bufferedReader().use { it.readText() }
-            if (connection.responseCode !in 200..299) {
-                val detail = try { JSONObject(response).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Gemini সংযোগে সমস্যা (${connection.responseCode})")
-            }
-            val parts = JSONObject(response).getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts")
-            return buildString { for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text")) }
-                .ifBlank { "Gemini কোনো টেক্সট উত্তর দেয়নি।" }
-        } finally { connection.disconnect() }
-    }
-
-    private fun askGroq(key: String, prompt: String): String {
-        val endpoint = "https://api.groq.com/openai/v1/chat/completions"
-        val body = JSONObject()
-            .put("model", "llama-3.3-70b-versatile")
-            .put("messages", JSONArray()
+        val models = discoverOpenAiModels(base, key).sortedBy { priority(it) }
+        val fallback = when (provider) {
+            "Groq" -> listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+            "OpenAI" -> listOf("gpt-4.1-mini", "gpt-4o-mini")
+            "Grok" -> listOf("grok-3-mini", "grok-2-latest")
+            else -> listOf("openrouter/auto")
+        }
+        var last = "কোনো মডেল পাওয়া যায়নি।"
+        for (model in (models + fallback).distinct().take(8)) try {
+            val body = JSONObject().put("model", model).put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", "তুমি Nexus, একজন সহায়ক বাংলা AI assistant। সংক্ষিপ্ত, পরিষ্কার ও সত্যনিষ্ঠ উত্তর দাও।"))
                 .put(JSONObject().put("role", "user").put("content", prompt)))
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 45000
-            doOutput = true; setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $key")
+            val headers = mutableMapOf("Authorization" to "Bearer $key")
+            if (provider == "OpenRouter") {
+                headers["HTTP-Referer"] = "https://github.com/mdhapes60-eng/nexus-live-9093"
+                headers["X-Title"] = "NEXUS"
+            }
+            return request(URL("$base/chat/completions"), body, headers) { json ->
+                json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+            }
+        } catch (e: Exception) { last = e.message ?: last }
+        throw IllegalStateException(last)
+    }
+
+    private fun discoverOpenAiModels(base: String, key: String): List<String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$base/models").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 9000; readTimeout = 12000
+                setRequestProperty("Authorization", "Bearer $key")
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("data") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optJSONObject(i)?.optString("id") ?: continue
+                    if (id.isNotBlank() && !id.contains("embed") && !id.contains("moderation") && !id.contains("audio"))
+                        add(id)
+                }
+            }
+        } catch (_: Exception) { emptyList() } finally { conn?.disconnect() }
+    }
+
+    private fun askClaude(key: String, prompt: String): String {
+        val models = discoverClaudeModels(key).sortedBy { priority(it) }
+        val candidates = (models + listOf("claude-3-5-haiku-latest", "claude-3-7-sonnet-latest")).distinct()
+        var last = "কোনো Claude মডেল পাওয়া যায়নি।"
+        for (model in candidates.take(8)) try {
+            val body = JSONObject().put("model", model).put("max_tokens", 1200)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+            return request(URL("https://api.anthropic.com/v1/messages"), body,
+                mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01")) { json ->
+                val content = json.getJSONArray("content")
+                buildString { for (i in 0 until content.length()) append(content.getJSONObject(i).optString("text")) }
+            }
+        } catch (e: Exception) { last = e.message ?: last }
+        throw IllegalStateException(last)
+    }
+
+    private fun discoverClaudeModels(key: String): List<String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("https://api.anthropic.com/v1/models").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 9000; readTimeout = 12000
+                setRequestProperty("x-api-key", key); setRequestProperty("anthropic-version", "2023-06-01")
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("data") ?: JSONArray()
+            buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add) }
+        } catch (_: Exception) { emptyList() } finally { conn?.disconnect() }
+    }
+
+    private fun priority(id: String): Int {
+        val n = id.lowercase()
+        return when {
+            "flash-lite" in n || "haiku" in n || "mini" in n -> 0
+            "flash" in n -> 1
+            "grok-3" in n || "gpt-4.1" in n -> 2
+            "sonnet" in n || "70b" in n -> 3
+            "pro" in n || "opus" in n -> 5
+            else -> 4
+        }
+    }
+
+    private fun <T> request(url: URL, body: JSONObject, headers: Map<String, String>, parse: (JSONObject) -> T): T {
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 50000; doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-            val response = stream.bufferedReader().use { it.readText() }
-            if (connection.responseCode !in 200..299) {
-                val detail = try { JSONObject(response).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Groq সংযোগে সমস্যা (${connection.responseCode})")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream.bufferedReader().use { it.readText() }
+            if (conn.responseCode !in 200..299) {
+                val message = try {
+                    val error = JSONObject(raw).optJSONObject("error")
+                    error?.optString("message")?.takeIf { !it.isNullOrBlank() }
+                        ?: JSONObject(raw).optString("message").takeIf { it.isNotBlank() }
+                } catch (_: Exception) { null }
+                throw IllegalStateException(message ?: "HTTP ${conn.responseCode}")
             }
-            return JSONObject(response).getJSONArray("choices").getJSONObject(0)
-                .getJSONObject("message").getString("content")
-        } finally { connection.disconnect() }
+            return parse(JSONObject(raw))
+        } finally { conn.disconnect() }
     }
 }
