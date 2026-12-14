@@ -129,7 +129,12 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    onTranscript={text,isInput->if(isInput)liveInput=(liveInput+" "+text).trim() else liveOutput=(liveOutput+" "+text).trim()},
    onError={liveStatus="ত্রুটি: $it"})
   liveSession=session
-  session.connect()
+  try {
+   session.connect()
+  } catch (e: Exception) {
+   liveSession=null
+   liveStatus="ত্রুটি: Live শুরু করা যায়নি — ${e.message ?: e.javaClass.simpleName}"
+  }
  }
  fun stopLive(){liveSession?.stop();liveSession=null;liveStatus="Gemini Live বন্ধ"}
  val livePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
