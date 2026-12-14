@@ -335,7 +335,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
     Text("GITHUB • ONE-TIME CONNECTION",color=Violet,fontWeight=FontWeight.Bold)
     Text("একবার Token কানেক্ট করলেই APK Builder ব্যবহার করা যাবে। Repository, Branch বা Workflow আলাদা করে বসাতে হবে না।",color=Muted,fontSize=11.sp)
    }
-   Icon(Icons.Default.GitHub,null,tint=Violet,modifier=Modifier.size(28.dp))
+   Icon(Icons.Default.Code,null,tint=Violet,modifier=Modifier.size(28.dp))
   }
   Spacer(Modifier.height(10.dp))
   OutlinedTextField(value=token,onValueChange={token=it;status="";prefs.edit().putString("connection_status","").apply()},modifier=Modifier.fillMaxWidth(),singleLine=true,placeholder={Text("github_pat_…")},visualTransformation=PasswordVisualTransformation(),label={Text("GitHub Personal Access Token")})
