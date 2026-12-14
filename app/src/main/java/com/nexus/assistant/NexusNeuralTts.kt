@@ -16,7 +16,7 @@ object NexusNeuralTts {
     fun synthesize(context: Context, text: String, voice: String, style: String = "Warm, natural conversational Bengali as spoken in Bangladesh. Clear pronunciation, relaxed pace, expressive but not theatrical.") : ByteArray {
         val key = KeyVault.read(context, "Gemini")
         if (key.isBlank()) throw IllegalStateException("Neural Voice-এর জন্য Settings-এ Gemini API Key যোগ করো।")
-        val models = listOf("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
+        val models = listOf("gemini-2.5-flash-preview-tts")
         var lastError = "Gemini Neural Voice পাওয়া যায়নি।"
         for (model in models) {
             var connection: HttpURLConnection? = null
@@ -36,7 +36,7 @@ object NexusNeuralTts {
                     .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(part))))
                     .put("generationConfig", JSONObject()
                         .put("responseModalities", JSONArray().put("AUDIO"))
-                        .put("speechConfig", JSONObject().put("voiceConfig",
+                         .put("speechConfig", JSONObject().put("languageCode", "bn-BD").put("voiceConfig",
                             JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = connection.responseCode
