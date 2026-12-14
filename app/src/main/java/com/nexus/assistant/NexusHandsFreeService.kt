@@ -164,7 +164,16 @@ class NexusHandsFreeService : Service() {
         } else if (speaking) {
             stopSpeech()
         }
-        if (text.isBlank()) { main.postDelayed({ startListening() }, 250); return }
+        if (text.isBlank()) {
+            // Wake phrase alone should trigger an audible acknowledgement, then resume listening.
+            if (wake != null) {
+                updateNotification("NEXUS জেগে উঠেছে • তোমার কথা শুনছে")
+                speakWakeAcknowledgement()
+            } else {
+                main.postDelayed({ startListening() }, 250)
+            }
+            return
+        }
         if (lastReply.isNotBlank() && text.equals(lastReply, ignoreCase = true)) {
             main.postDelayed({ startListening() }, 300)
             return
@@ -206,6 +215,24 @@ class NexusHandsFreeService : Service() {
                     tts?.speak("দুঃখিত, ${e.message ?: "এখন উত্তর দিতে পারছি না"}", TextToSpeech.QUEUE_FLUSH, null, "nexus_hands_free_error")
                 }
             }
+        }
+    }
+
+    private fun speakWakeAcknowledgement() {
+        val engine = tts
+        if (engine == null) {
+            main.postDelayed({ startListening() }, 500)
+            return
+        }
+        val result = engine.speak(
+            "হ্যাঁ, বলো—আমি শুনছি।",
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "nexus_wake_ack"
+        )
+        if (result == TextToSpeech.ERROR) {
+            updateNotification("NEXUS জেগে উঠেছে • বলো")
+            main.postDelayed({ startListening() }, 500)
         }
     }
 
