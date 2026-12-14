@@ -1,6 +1,7 @@
 package com.nexus.assistant
 
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognitionListener
@@ -207,10 +208,21 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
   }}
   item{SettingRow("Model Selection & Fallback","মডেল তালিকা API থেকে খোঁজা, বিকল্প মডেল ও Provider fallback")}
   item{SettingRow("Voice & Wake Word","Hey Nexus, voice selection and live mode — পরবর্তী ধাপ")}
-  item{SettingRow("Phone Control & Permissions","Accessibility, screen capture and privacy — পরবর্তী ধাপ")}
+  item{SettingRow("Phone Control & Permissions","Accessibility permission and safe service setup")}
+  item{PhoneControlCard(context)}
   item{SettingRow("Creative Studio","Image, video, text and code tools — পরবর্তী ধাপ")}
   item{SettingRow("GitHub & Build Center","Connect repository and build APKs — পরবর্তী ধাপ")}
   item{SettingRow("Social Media Accounts","Authorized account connections — পরবর্তী ধাপ")}
+ }
+}
+@Composable private fun PhoneControlCard(context:Context){
+ val component=ComponentName(context,NexusAccessibilityService::class.java).flattenToString()
+ val enabled=Settings.Secure.getString(context.contentResolver,Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().split(':').any{it.equals(component,true)}
+ Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp).background(Panel,RoundedCornerShape(16.dp)).padding(16.dp)){
+  Text("Accessibility Service",color=Color.White,fontWeight=FontWeight.SemiBold)
+  Text(if(enabled)"সার্ভিস চালু আছে।" else "সার্ভিস এখনো চালু করা হয়নি।",color=if(enabled)Color(0xFF8FE0B0) else Muted,fontSize=12.sp)
+  Text("এটি এখন কেবল Accessibility সংযোগের ভিত্তি। স্ক্রিনের লেখা পড়া বা কোনো বোতামে চাপ দেওয়ার কাজ এখনো সক্রিয় নয়।",color=Muted,fontSize=11.sp)
+  Button(onClick={context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))},colors=ButtonDefaults.buttonColors(containerColor=Violet)){Text("Accessibility Settings খুলুন")}
  }
 }
 @Composable private fun SettingRow(title:String,detail:String){Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp).background(Panel,RoundedCornerShape(16.dp)).padding(16.dp)){Text(title,color=Color.White,fontWeight=FontWeight.SemiBold);Spacer(Modifier.height(4.dp));Text(detail,color=Muted,fontSize=12.sp)}}
