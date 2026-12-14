@@ -21,6 +21,7 @@ import java.io.File
 import android.content.Context
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class NexusHandsFreeService : Service() {
     companion object {
@@ -43,7 +44,8 @@ class NexusHandsFreeService : Service() {
     @Volatile private var lastReply = ""
     @Volatile private var audioGenerationDone = true
     @Volatile private var audioPlaying = false
-    @Volatile private var pendingVoiceJobs = 0
+    private val pendingVoiceJobs = AtomicInteger(0)
+    @Volatile private var listening = false
     @Volatile private var voiceGeneration = 0
     private var destroyed = false
 
@@ -107,9 +109,11 @@ class NexusHandsFreeService : Service() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
+                        listening = false
                         if (!destroyed && !processing) main.postDelayed({ startListening() }, 650)
                     }
                     override fun onResults(results: android.os.Bundle?) {
+                        listening = false
                         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                         handleRecognized(phrase)
                     }
@@ -134,7 +138,7 @@ class NexusHandsFreeService : Service() {
     }
 
     private fun startListening() {
-        if (destroyed || processing || recognizer == null) return
+        if (destroyed || processing || listening || recognizer == null) return
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -145,7 +149,9 @@ class NexusHandsFreeService : Service() {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
             recognizer?.startListening(intent)
+            listening = true
         } catch (_: Exception) {
+            listening = false
             main.postDelayed({ if (!destroyed) startListening() }, 1000)
         }
     }
@@ -253,7 +259,7 @@ class NexusHandsFreeService : Service() {
 
     private fun queueNeuralChunk(text: String, voice: String, style: String) {
         val generation = voiceGeneration
-        pendingVoiceJobs++
+        pendingVoiceJobs.incrementAndGet()
         voiceWorker.execute {
             try {
                 val audio = NexusNeuralTts.synthesize(this, text, voice, style)
@@ -272,7 +278,7 @@ class NexusHandsFreeService : Service() {
                     }
                 }
             } finally {
-                pendingVoiceJobs--
+                pendingVoiceJobs.decrementAndGet()
                 main.post { if (!destroyed) playNextNeuralAudio() }
             }
         }
@@ -282,7 +288,7 @@ class NexusHandsFreeService : Service() {
         if (destroyed || audioPlaying) return
         val file = audioQueue.poll()
         if (file == null) {
-            if (audioGenerationDone && pendingVoiceJobs == 0 && !processing) {
+            if (audioGenerationDone && pendingVoiceJobs.get() == 0 && !processing) {
                 speaking = false
                 updateNotification("“Hey NEXUS” বলো অথবা কথা চালিয়ে যাও")
                 startListening()
