@@ -85,22 +85,24 @@ object AiClient {
         throw IllegalStateException(last)
     }
 
-    private fun discoverGeminiModels(key: String): List<String> = try {
-        val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key").openConnection() as HttpURLConnection)
-        conn.connectTimeout = 10000; conn.readTimeout = 12000
-        try {
-            if (conn.responseCode !in 200..299) return emptyList()
-            val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
-                    if ((0 until methods.length()).any { methods.optString(it) == "generateContent" })
-                        item.optString("name").removePrefix("models/").takeIf { it.isNotBlank() }?.let(::add)
+    private fun discoverGeminiModels(key: String): List<String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key").openConnection() as HttpURLConnection)
+            conn.connectTimeout = 10000; conn.readTimeout = 12000
+            if (conn.responseCode !in 200..299) emptyList() else {
+                val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+                        if ((0 until methods.length()).any { methods.optString(it) == "generateContent" })
+                            item.optString("name").removePrefix("models/").takeIf { it.isNotBlank() }?.let(::add)
+                    }
                 }
             }
-        } finally { conn.disconnect() }
-    } catch (_: Exception) { emptyList() }
+        } catch (_: Exception) { emptyList() } finally { conn?.disconnect() }
+    }
 
     private fun askOpenAiCompatible(provider: String, key: String, prompt: String): String {
         val base = when (provider) {
