@@ -63,11 +63,13 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
  val lines= remember { mutableStateListOf<ChatLine>().also{it.addAll(loadChat(context))} }
  var draft by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")}
  val scope= rememberCoroutineScope()
+ val listState=androidx.compose.foundation.lazy.rememberLazyListState()
+ LaunchedEffect(lines.size, lines.lastOrNull()?.text){ if(lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex) }
  Column(Modifier.fillMaxSize()){
   Header("AI CONVERSATION")
-  LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),reverseLayout=false,contentPadding=PaddingValues(vertical=8.dp)){
+  LazyColumn(state=listState,modifier=Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),reverseLayout=false,contentPadding=PaddingValues(vertical=8.dp)){
    if(lines.isEmpty()) item{Box(Modifier.fillMaxWidth().padding(top=90.dp),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.Forum,null,tint=Violet,modifier=Modifier.size(48.dp));Spacer(Modifier.height(12.dp));Text("Nexus-এর সঙ্গে কথা শুরু করো",color=Color.White,fontWeight=FontWeight.Bold);Text("Settings-এ Gemini বা Groq API Key যোগ করো",color=Muted,fontSize=12.sp)}}}
-   items(lines){line->Row(Modifier.fillMaxWidth().padding(vertical=5.dp),horizontalArrangement=if(line.role=="user")Arrangement.End else Arrangement.Start){Column(Modifier.widthIn(max=310.dp).background(if(line.role=="user")Color(0xFF38245B) else Panel,RoundedCornerShape(18.dp)).padding(13.dp)){Text(if(line.role=="user")"তুমি" else "NEXUS",color=Violet,fontSize=10.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(4.dp));Text(line.text,color=Color.White,fontSize=14.sp)}}}
+   items(lines){line->Row(Modifier.fillMaxWidth().padding(vertical=5.dp),horizontalArrangement=if(line.role=="user")Arrangement.End else Arrangement.Start,verticalAlignment=Alignment.Bottom){Column(Modifier.widthIn(max=310.dp).background(if(line.role=="user")Color(0xFF38245B) else Panel,RoundedCornerShape(18.dp)).padding(13.dp)){Text(if(line.role=="user")"তুমি" else "NEXUS",color=Violet,fontSize=10.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(4.dp));Text(line.text,color=Color.White,fontSize=14.sp);if(line.text.isNotBlank())TextButton(onClick={val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS message",line.text))},contentPadding=PaddingValues(horizontal=2.dp,vertical=0.dp)){Icon(Icons.Default.ContentCopy,null,tint=Muted,modifier=Modifier.size(13.dp));Spacer(Modifier.width(4.dp));Text("কপি",color=Muted,fontSize=10.sp)}}}}
    if(busy)item{Text("Nexus উত্তর তৈরি করছে…",color=Muted,modifier=Modifier.padding(12.dp))}
    if(error.isNotBlank())item{Text(error,color=Color(0xFFFF8A8A),modifier=Modifier.padding(8.dp))}
   }
