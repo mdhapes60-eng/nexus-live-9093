@@ -45,6 +45,8 @@ object KeyVault {
     }
 }
 
+data class AiAttachment(val name:String,val mimeType:String,val data:ByteArray)
+
 object AiClient {
     @Volatile private var activeStreamConnection: HttpURLConnection? = null
 
@@ -74,16 +76,16 @@ object AiClient {
     }
 
 
-    fun askStreaming(context: Context, preferred: String, prompt: String, onChunk: (String) -> Unit): String {
-        val fastOrder = listOf("Groq", "Gemini", "OpenAI", "Grok", "OpenRouter", "Claude")
-        val order = if (preferred == "Auto") fastOrder else listOf(preferred) + fastOrder.filter { it != preferred }
+    fun askStreaming(context: Context, preferred: String, prompt: String, onChunk: (String) -> Unit, attachments: List<AiAttachment> = emptyList()): String {
+        val fastOrder = if (attachments.isNotEmpty()) listOf("Gemini") else listOf("Groq", "Gemini", "OpenAI", "Grok", "OpenRouter", "Claude")
+        val order = if (preferred == "Auto" || attachments.isNotEmpty()) fastOrder else listOf(preferred) + fastOrder.filter { it != preferred }
         val errors = mutableListOf<String>()
         for (provider in order) {
             val key = KeyVault.read(context, provider)
             if (key.isBlank()) continue
             val received = StringBuilder()
             try {
-                streamProvider(provider, key, prompt) { piece ->
+                streamProvider(provider, key, prompt, attachments) { piece ->
                     received.append(piece)
                     onChunk(piece)
                 }
@@ -98,7 +100,7 @@ object AiClient {
         throw IllegalStateException("কোনো AI Provider উত্তর দিতে পারেনি। " + errors.joinToString(" | ").take(900))
     }
 
-    private fun streamProvider(provider: String, key: String, prompt: String, onChunk: (String) -> Unit) {
+    private fun streamProvider(provider: String, key: String, prompt: String, attachments: List<AiAttachment> = emptyList(), onChunk: (String) -> Unit) {
         when (provider) {
             "Gemini" -> {
                 val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash-lite")
@@ -106,7 +108,9 @@ object AiClient {
                 for (model in models) {
                   var emitted = false
                   try {
-                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                    val parts = JSONArray().put(JSONObject().put("text", prompt))
+                    attachments.forEach { file -> parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", file.mimeType).put("data", Base64.encodeToString(file.data, Base64.NO_WRAP)))) }
+                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                     streamSse(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$key"), body, emptyMap(), { piece -> emitted = true; onChunk(piece) }) { json ->
                         val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
                         buildString { for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
