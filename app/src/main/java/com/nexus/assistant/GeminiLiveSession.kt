@@ -66,8 +66,17 @@ class GeminiLiveSession(
             return
         }
         postStatus("Gemini Live-এর সঙ্গে সংযোগ হচ্ছে…")
+        // Build query parameters with HttpUrl (which requires http/https), then
+        // pass the resulting WebSocket URL string to OkHttp's WebSocket request.
+        val liveUrl = "https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            .toHttpUrl()
+            .newBuilder()
+            .addQueryParameter("key", key)
+            .build()
+            .toString()
+            .replaceFirst("https://", "wss://")
         val request = Request.Builder()
-            .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent".toHttpUrl().newBuilder().addQueryParameter("key", key).build())
+            .url(liveUrl)
             .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
