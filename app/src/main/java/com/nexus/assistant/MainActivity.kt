@@ -25,7 +25,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -62,6 +64,7 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
 @Composable private fun ChatScreen(context:Context){
  val lines= remember { mutableStateListOf<ChatLine>().also{it.addAll(loadChat(context))} }
  var draft by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")}
+ var generationJob by remember{mutableStateOf<Job?>(null)}
  val scope= rememberCoroutineScope()
  val listState=androidx.compose.foundation.lazy.rememberLazyListState()
  LaunchedEffect(lines.size, lines.lastOrNull()?.text){ if(lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex) }
@@ -75,9 +78,13 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
   }
   Row(Modifier.fillMaxWidth().padding(10.dp).background(Panel,RoundedCornerShape(24.dp)).padding(7.dp),verticalAlignment=Alignment.CenterVertically){
    OutlinedTextField(value=draft,onValueChange={draft=it},modifier=Modifier.weight(1f),placeholder={Text("এখানে লিখো…",color=Muted)},maxLines=4,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=Violet,unfocusedBorderColor=Color.Transparent,focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=Violet))
+   if(busy) IconButton(onClick={
+    AiClient.cancelCurrentStream()
+    generationJob?.cancel()
+   }) { Icon(Icons.Default.Stop,"Stop generation",tint=Color(0xFFFF8A8A)) }
    IconButton(enabled=!busy&&draft.isNotBlank(),onClick={
     val prompt=draft.trim();draft="";error="";lines.add(ChatLine("user",prompt));saveChat(context,lines);busy=true
-    scope.launch {
+    generationJob = scope.launch {
      try {
       val provider=context.getSharedPreferences("nexus_settings",0).getString("provider","Auto")?:"Auto"
       val conversation=lines.takeLast(8).joinToString("\n"){line->(if(line.role=="user") "User: " else "NEXUS: ")+line.text}.takeLast(6000)
@@ -94,9 +101,10 @@ private fun saveChat(context:Context,lines:List<ChatLine>){val a=JSONArray();lin
       saveChat(context,lines)
      }catch(e:Exception){
       if(lines.isNotEmpty() && lines.last().role=="assistant" && lines.last().text.isBlank()) lines.removeAt(lines.lastIndex)
-      error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"
+      if(e is CancellationException) error="উত্তর তৈরি থামানো হয়েছে।"
+      else error=e.message?: "উত্তর পাওয়া যায়নি। API Key ও ইন্টারনেট পরীক্ষা করো।"
      }
-     finally{busy=false}
+     finally{busy=false;generationJob=null}
     }
    }){Icon(Icons.Default.Send,"Send",tint=if(!busy&&draft.isNotBlank())Violet else Muted)}
   }
