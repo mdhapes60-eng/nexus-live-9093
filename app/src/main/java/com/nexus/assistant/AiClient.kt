@@ -50,8 +50,8 @@ object AiClient {
     private data class Endpoint(val base: String, val fixedModel: String? = null)
 
     fun ask(context: Context, preferred: String, prompt: String): String {
-        val order = if (preferred == "Auto") providers.filter { it != "Auto" } else
-            listOf(preferred) + providers.filter { it != "Auto" && it != preferred }
+        val fastOrder = listOf("Groq", "Gemini", "OpenAI", "Grok", "OpenRouter", "Claude")
+        val order = if (preferred == "Auto") fastOrder else listOf(preferred) + fastOrder.filter { it != preferred }
         val errors = mutableListOf<String>()
         for (provider in order) {
             val key = KeyVault.read(context, provider)
@@ -71,10 +71,9 @@ object AiClient {
     }
 
     private fun askGemini(key: String, prompt: String): String {
-        val models = discoverGeminiModels(key).sortedBy { priority(it) }
-        val candidates = (models + listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")).distinct()
+        val candidates = listOf("gemini-2.0-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite")
         var last = "কোনো Gemini মডেল পাওয়া যায়নি।"
-        for (model in candidates.take(3)) try {
+        for (model in candidates) try {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
             val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             return request(url, body, emptyMap()) { json ->
@@ -112,15 +111,14 @@ object AiClient {
             "OpenRouter" -> "https://openrouter.ai/api/v1"
             else -> throw IllegalArgumentException("অজানা Provider: $provider")
         }
-        val models = discoverOpenAiModels(base, key).sortedBy { priority(it) }
         val fallback = when (provider) {
-            "Groq" -> listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+            "Groq" -> listOf("llama-3.1-8b-instant", "llama-3.3-70b-versatile")
             "OpenAI" -> listOf("gpt-4.1-mini", "gpt-4o-mini")
             "Grok" -> listOf("grok-3-mini", "grok-2-latest")
             else -> listOf("openrouter/auto")
         }
         var last = "কোনো মডেল পাওয়া যায়নি।"
-        for (model in (fallback + models).distinct().take(3)) try {
+        for (model in fallback) try {
             val body = JSONObject().put("model", model).put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", "তুমি Nexus, একজন সহায়ক বাংলা AI assistant। সংক্ষিপ্ত, পরিষ্কার ও সত্যনিষ্ঠ উত্তর দাও।"))
                 .put(JSONObject().put("role", "user").put("content", prompt)))
@@ -156,10 +154,9 @@ object AiClient {
     }
 
     private fun askClaude(key: String, prompt: String): String {
-        val models = discoverClaudeModels(key).sortedBy { priority(it) }
-        val candidates = (models + listOf("claude-3-5-haiku-latest", "claude-3-7-sonnet-latest")).distinct()
+        val candidates = listOf("claude-3-5-haiku-latest", "claude-3-7-sonnet-latest")
         var last = "কোনো Claude মডেল পাওয়া যায়নি।"
-        for (model in candidates.take(8)) try {
+        for (model in candidates) try {
             val body = JSONObject().put("model", model).put("max_tokens", 1200)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
             return request(URL("https://api.anthropic.com/v1/messages"), body,
@@ -198,7 +195,7 @@ object AiClient {
 
     private fun <T> request(url: URL, body: JSONObject, headers: Map<String, String>, parse: (JSONObject) -> T): T {
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 18000; doOutput = true
+            requestMethod = "POST"; connectTimeout = 3500; readTimeout = 12000; doOutput = true
             setRequestProperty("Content-Type", "application/json")
             headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
