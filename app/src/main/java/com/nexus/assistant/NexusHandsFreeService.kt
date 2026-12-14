@@ -16,6 +16,8 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.media.AudioAttributes
+import android.media.MediaPlayer
+import java.io.File
 import android.content.Context
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -32,6 +34,7 @@ class NexusHandsFreeService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    private var neuralPlayer: MediaPlayer? = null
     @Volatile private var activeConversation = false
     @Volatile private var processing = false
     @Volatile private var speaking = false
@@ -56,14 +59,18 @@ class NexusHandsFreeService : Service() {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) { speaking = true }
                     override fun onDone(id: String?) {
-                        speaking = false
-                        updateNotification("“Hey NEXUS” বলো অথবা কথা চালিয়ে যাও")
-                        main.post { startListening() }
+                        if (neuralPlayer == null) {
+                            speaking = false
+                            updateNotification("“Hey NEXUS” বলো অথবা কথা চালিয়ে যাও")
+                            main.post { startListening() }
+                        }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(id: String?) {
-                        speaking = false
-                        main.post { startListening() }
+                        if (neuralPlayer == null) {
+                            speaking = false
+                            main.post { startListening() }
+                        }
                     }
                 })
                 main.post { createRecognizer() }
@@ -84,11 +91,7 @@ class NexusHandsFreeService : Service() {
                 speech.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: android.os.Bundle?) {}
                     override fun onBeginningOfSpeech() {
-                        if (speaking) {
-                            tts?.stop()
-                            speaking = false
-                            updateNotification("তোমার কথা শুনছি…")
-                        }
+                        // Wait for a transcript before interrupting; speech-start can be speaker echo.
                     }
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
@@ -102,9 +105,12 @@ class NexusHandsFreeService : Service() {
                     }
                     override fun onPartialResults(partialResults: android.os.Bundle?) {
                         val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (speaking && partial.isNotBlank() && looksLikeWakeOrInterruption(partial)) {
-                            tts?.stop()
-                            speaking = false
+                        val heard = partial.trim()
+                        val echo = lastReply.isNotBlank() &&
+                            (lastReply.contains(heard, ignoreCase = true) || heard.contains(lastReply.take(24), ignoreCase = true))
+                        if (speaking && heard.length >= 3 && !echo) {
+                            stopSpeech()
+                            updateNotification("তোমার কথা শুনছি…")
                         }
                     }
                     override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
@@ -170,9 +176,25 @@ class NexusHandsFreeService : Service() {
                 main.post {
                     if (destroyed) return@post
                     processing = false
-                    updateNotification("NEXUS উত্তর দিচ্ছে…")
-                    tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "nexus_hands_free_reply")
-                    main.postDelayed({ if (!destroyed && speaking) startListening() }, 350)
+                    updateNotification("NEXUS-এর স্বাভাবিক কণ্ঠ তৈরি হচ্ছে…")
+                    worker.execute {
+                        try {
+                            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                            val voice = prefs.getString("neural_voice", "Leda") ?: "Leda"
+                            val style = prefs.getString("neural_style", "কোমল, স্বাভাবিক বাংলাদেশি বাংলা উচ্চারণ; কথোপকথনের মতো উষ্ণ ও পরিষ্কার।") ?: ""
+                            val audio = NexusNeuralTts.synthesize(this, answer, voice, style)
+                            val file = File(cacheDir, "nexus_reply.wav")
+                            file.writeBytes(audio)
+                            main.post { if (!destroyed) playNeuralAudio(file) }
+                        } catch (_: Exception) {
+                            main.post {
+                                if (destroyed) return@post
+                                updateNotification("বিকল্প বাংলা কণ্ঠে উত্তর দিচ্ছে…")
+                                speaking = false
+                                tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "nexus_hands_free_reply")
+                            }
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 main.post {
@@ -182,6 +204,49 @@ class NexusHandsFreeService : Service() {
                 }
             }
         }
+    }
+
+    private fun playNeuralAudio(file: File) {
+        try {
+            neuralPlayer?.release()
+            val player = MediaPlayer()
+            neuralPlayer = player
+            player.setDataSource(file.absolutePath)
+            player.setOnCompletionListener {
+                speaking = false
+                neuralPlayer?.release()
+                neuralPlayer = null
+                updateNotification("“Hey NEXUS” বলো অথবা কথা চালিয়ে যাও")
+                main.post { startListening() }
+            }
+            player.setOnErrorListener { _, _, _ ->
+                neuralPlayer?.release()
+                neuralPlayer = null
+                speaking = false
+                main.post { startListening() }
+                true
+            }
+            player.setOnPreparedListener {
+                speaking = true
+                updateNotification("NEXUS কথা বলছে • বলতে শুরু করলেই থামবে")
+                it.start()
+                main.postDelayed({ if (!destroyed && speaking) startListening() }, 300)
+            }
+            player.prepareAsync()
+        } catch (_: Exception) {
+            neuralPlayer?.release()
+            neuralPlayer = null
+            speaking = false
+            tts?.speak("দুঃখিত, অডিও চালানো যাচ্ছে না।", TextToSpeech.QUEUE_FLUSH, null, "nexus_playback_error")
+        }
+    }
+
+    private fun stopSpeech() {
+        try { neuralPlayer?.stop() } catch (_: Exception) {}
+        try { neuralPlayer?.release() } catch (_: Exception) {}
+        neuralPlayer = null
+        try { tts?.stop() } catch (_: Exception) {}
+        speaking = false
     }
 
     private fun createChannel() {
@@ -216,7 +281,8 @@ class NexusHandsFreeService : Service() {
         main.removeCallbacksAndMessages(null)
         try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
-        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        stopSpeech()
+        try { tts?.shutdown() } catch (_: Exception) {}
         tts = null
         worker.shutdownNow()
         super.onDestroy()
