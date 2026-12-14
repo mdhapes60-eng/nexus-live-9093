@@ -109,7 +109,10 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
 }
 
 @Composable private fun HandsFreePanel(context: Context) {
- var enabled by remember { mutableStateOf(context.getSharedPreferences("nexus_hands_free", 0).getBoolean("active", false)) }
+ val voicePrefs = context.getSharedPreferences("nexus_hands_free", 0)
+ var selectedVoice by remember { mutableStateOf(voicePrefs.getString("neural_voice", "Leda") ?: "Leda") }
+ var selectedStyle by remember { mutableStateOf(voicePrefs.getString("neural_style", "কোমল, স্বাভাবিক বাংলাদেশি বাংলা উচ্চারণ; কথোপকথনের মতো উষ্ণ ও পরিষ্কার।") ?: "") }
+ var enabled by remember { mutableStateOf(voicePrefs.getBoolean("active", false)) }
  val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
   if (granted) {
    val intent = Intent(context, NexusHandsFreeService::class.java)
@@ -128,6 +131,18 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    if (enabled) Icon(Icons.Default.Mic, null, tint = Color(0xFF8FE0B0))
   }
   Spacer(Modifier.height(10.dp))
+  Text("Neural Bengali Voice • কণ্ঠ বেছে নাও", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+   listOf("Leda" to "নারী-স্টাইল • Youthful", "Aoede" to "নারী-স্টাইল • Breezy", "Charon" to "পুরুষ-স্টাইল • Informative", "Orus" to "পুরুষ-স্টাইল • Firm").forEach { (voice, label) ->
+    FilterChip(selected = selectedVoice == voice, onClick = {
+     selectedVoice = voice
+     selectedStyle = if (voice == "Leda" || voice == "Aoede") "কোমল, স্বাভাবিক বাংলাদেশি বাংলা নারী-স্টাইল কণ্ঠ; উষ্ণ, বন্ধুত্বপূর্ণ ও পরিষ্কার উচ্চারণ।"
+      else "স্বাভাবিক বাংলাদেশি বাংলা পুরুষ-স্টাইল কণ্ঠ; আত্মবিশ্বাসী, উষ্ণ, পরিষ্কার উচ্চারণ এবং স্বাভাবিক কথার গতি।"
+     voicePrefs.edit().putString("neural_voice", voice).putString("neural_style", selectedStyle).apply()
+    }, label = { Text(label, fontSize = 10.sp) })
+   }
+  }
+  Text("Neural Voice চালাতে Gemini API Key প্রয়োজন। ব্যর্থ হলে ফোনের বাংলা TTS বিকল্প হিসেবে চলবে; কণ্ঠের ধরন মডেলভেদে কিছুটা আলাদা হতে পারে।", color = Muted, fontSize = 10.sp)
   Button(onClick = {
    if (enabled) {
     context.startService(Intent(context, NexusHandsFreeService::class.java).setAction(NexusHandsFreeService.ACTION_STOP))
