@@ -142,7 +142,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
     }, label = { Text(label, fontSize = 10.sp) })
    }
   }
-  Text("Neural Voice চালাতে Gemini API Key প্রয়োজন। ব্যর্থ হলে ফোনের বাংলা TTS বিকল্প হিসেবে চলবে; কণ্ঠের ধরন মডেলভেদে কিছুটা আলাদা হতে পারে।", color = Muted, fontSize = 10.sp)
+  Text("Neural Voice-এর জন্য Gemini API Key প্রয়োজন। উত্তর বাক্য ধরে তৈরি ও চালানো হয়; একই বাক্য আবার এলে ক্যাশ থেকে দ্রুত বাজবে। Neural Voice ব্যর্থ হলে রোবট কণ্ঠে জোর করে বদলাবে না।", color = Muted, fontSize = 10.sp)
   Button(onClick = {
    if (enabled) {
     context.startService(Intent(context, NexusHandsFreeService::class.java).setAction(NexusHandsFreeService.ACTION_STOP))
