@@ -100,7 +100,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
   if (!listOf("তৈরি","বানিয়ে","বানিয়ে","বনাও","create","build","make","develop").any { p.contains(it) }) return null
   return when {
    listOf("ওয়েবসাইট","ওয়েবসাইট","website","web site").any { p.contains(it) } -> NexusProjectKind.WEBSITE
-   listOf("গেম","game").any { p.contains(it) } -> NexusProjectKind.GODOT_GAME
+   listOf("গেম","game").any { p.contains(it) } -> if (p.contains("godot")) NexusProjectKind.GODOT_GAME else NexusProjectKind.HTML_GAME
    listOf("অ্যাপ","এপ","apk","app").any { p.contains(it) } -> NexusProjectKind.ANDROID_APP
    else -> null
   }
