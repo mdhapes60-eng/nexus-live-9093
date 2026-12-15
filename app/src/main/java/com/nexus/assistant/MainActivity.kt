@@ -372,6 +372,7 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
  val configured = providers.filter { KeyVault.read(context, it).isNotBlank() }
  var autoRetry by remember { mutableStateOf(NexusRecovery.isAutoRetryEnabled(context)) }
  var online by remember { mutableStateOf(NexusRecovery.hasValidatedInternet(context)) }
+ var diagnostic by remember { mutableStateOf("") }
  Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp).background(Panel,RoundedCornerShape(18.dp)).padding(16.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically) {
    Icon(Icons.Default.Hub,null,tint=Violet,modifier=Modifier.size(25.dp))
@@ -397,6 +398,10 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    Text(if(online)"ইন্টারনেট সংযোগ যাচাইকৃত" else "ইন্টারনেট যাচাই হয়নি",color=Muted,fontSize=11.sp,modifier=Modifier.weight(1f))
    TextButton(onClick={online=NexusRecovery.hasValidatedInternet(context)}) { Text("আবার যাচাই",color=Violet) }
   }
+  OutlinedButton(onClick={diagnostic=NexusRecovery.runSafeRepairs(context)},modifier=Modifier.fillMaxWidth()) {
+   Icon(Icons.Default.Build,null);Spacer(Modifier.width(7.dp));Text("Self Check & Safe Repair")
+  }
+  if(diagnostic.isNotBlank()) Text(diagnostic,color=Muted,fontSize=10.sp,modifier=Modifier.padding(top=7.dp))
  }
 }
 
