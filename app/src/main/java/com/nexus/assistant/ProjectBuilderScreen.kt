@@ -150,7 +150,7 @@ fun ProjectBuilderScreen(
                         status = "GitHub-এ source upload হচ্ছে… ${index + 1}/${ordered.size}"
                         var content = file.content
                         if (file.path == "app/src/main/AndroidManifest.xml" && iconBytes != null) {
-                            if (content.contains("android:icon=")) content = content.replace(Regex("android:icon=\\"[^\\"]*\\""), "android:icon=\\"@drawable/project_icon\\"")
+                            if (content.contains("android:icon=")) content = content.replace(Regex("""android:icon="[^"]*""""), """android:icon="@drawable/project_icon"""")
                             else content = content.replace("<application", "<application android:icon=\\"@drawable/project_icon\\"")
                         }
                         lastCommit = GitHubTokenClient.writeProjectFile(token, fullName, file.path, content, "NEXUS: add ${file.path}", branchName)
