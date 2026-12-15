@@ -100,7 +100,7 @@ object AiClient {
                     if (canRetry) {
                         try { Thread.sleep(NexusRecovery.retryDelayMillis(attempt)) } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
-                            throw CancellationException("অনুরোধ বাতিল করা হয়েছে।")
+                            throw IllegalStateException("অনুরোধ বাতিল করা হয়েছে।")
                         }
                         attempt++
                         continue
