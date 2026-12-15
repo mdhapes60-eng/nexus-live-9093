@@ -41,13 +41,14 @@ fun ProjectBuilderScreen(
     onWebsitePreviewReady: (File) -> Unit = {},
     onArtifactsCleared: () -> Unit = {}
 ) {
-    var name by remember { mutableStateOf("") }
+    var name by remember(initialDescription) { mutableStateOf("NEXUS Project " + UUID.randomUUID().toString().take(6)) }
     var description by remember(initialDescription) { mutableStateOf(initialDescription) }
     var kind by remember(initialKind) { mutableStateOf(initialKind) }
     var spec by remember { mutableStateOf<NexusProjectSpec?>(null) }
     var files by remember { mutableStateOf<List<NexusGeneratedFile>>(emptyList()) }
     var status by remember { mutableStateOf("প্রজেক্টের ধরন, নাম ও কাজের বিবরণ দিয়ে শুরু করো।") }
     var busy by remember { mutableStateOf(false) }
+    var autoUploadAfterGenerate by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var repoUrl by remember { mutableStateOf("") }
     var iconBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -232,88 +233,88 @@ fun ProjectBuilderScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
-            Text("NEXUS PROJECT BUILDER", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-            Text("AI SOURCE • ICON • TEST BUILD", color = Color(0xFFB8AEC9), fontSize = 11.sp)
+    LaunchedEffect(busy, files.size, spec?.stage, autoUploadAfterGenerate) {
+        if (!busy && autoUploadAfterGenerate) {
+            if (files.isNotEmpty()) {
+                autoUploadAfterGenerate = false
+                uploadAndBuild()
+            } else if (spec == null || spec?.stage == NexusBuildStage.FAILED) {
+                autoUploadAfterGenerate = false
+            }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Column(Modifier.fillMaxWidth().background(Color(0xFF171126), RoundedCornerShape(18.dp)).padding(16.dp)) {
-                    Text("কী তৈরি করতে চাও?", color = Color.White, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        FilterChip(selected = kind == NexusProjectKind.ANDROID_APP, onClick = { kind = NexusProjectKind.ANDROID_APP }, label = { Text("APK") }, leadingIcon = { Icon(Icons.Default.Android, null) })
-                        FilterChip(selected = kind == NexusProjectKind.WEBSITE, onClick = { kind = NexusProjectKind.WEBSITE }, label = { Text("Website") }, leadingIcon = { Icon(Icons.Default.Code, null) })
-                        FilterChip(selected = kind == NexusProjectKind.GODOT_GAME, onClick = { kind = NexusProjectKind.GODOT_GAME }, label = { Text("Game") }, leadingIcon = { Icon(Icons.Default.SportsEsports, null) })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Project Name (English)") }, singleLine = true)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = description, onValueChange = { description = it }, modifier = Modifier.fillMaxWidth(), label = { Text("কী কী কাজ করবে বিস্তারিত লেখো") }, minLines = 4)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(enabled = !busy, onClick = { iconPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Image, null); Spacer(Modifier.width(8.dp)); Text(if (iconBytes == null) "Project Icon নির্বাচন" else "আইকন: $iconName")
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Button(enabled = !busy && name.isNotBlank() && description.isNotBlank(), onClick = { makeProject() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9B6CFF))) {
-                        Text(if (busy && spec?.stage == NexusBuildStage.GENERATING) "AI Source তৈরি হচ্ছে…" else "AI দিয়ে Source তৈরি করো")
-                    }
-                }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Color(0xFF171126), RoundedCornerShape(18.dp)).padding(13.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("NEXUS • PROJECT ACTION", color = Color(0xFFB99AFF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("তোমার আইডিয়া থেকে সরাসরি Build", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (spec != null) {
-                item {
-                    Column(Modifier.fillMaxWidth().background(Color(0xFF171126), RoundedCornerShape(18.dp)).padding(16.dp)) {
-                        Text(spec!!.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("${spec!!.kind.label} • Test Version ${spec!!.version} • ${spec!!.stage.name}", color = Color(0xFFB8AEC9), fontSize = 11.sp)
-                        Spacer(Modifier.height(8.dp))
-                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF9B6CFF))
-                        Text(status, color = Color(0xFFB8AEC9), fontSize = 12.sp)
-                        if (repoUrl.isNotBlank()) Text("GitHub Actions / Repository খুলুন", color = Color(0xFFB99AFF), modifier = Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl))) }.padding(vertical = 8.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text("AI Project Files (${files.size})", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        files.forEach { file -> Text("• ${file.path}", color = Color(0xFFB8AEC9), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)) }
-                        if (files.isNotEmpty() && spec!!.stage in setOf(NexusBuildStage.GENERATING, NexusBuildStage.FAILED)) {
-                            Spacer(Modifier.height(10.dp))
-                            Button(enabled = !busy, onClick = { uploadAndBuild() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7046B8))) { Text(if (spec!!.kind == NexusProjectKind.ANDROID_APP) "GitHub-এ পাঠাও ও Test Build করো" else "GitHub-এ source upload করো") }
-                        }
-                        apkFile?.let { file ->
-                            Spacer(Modifier.height(8.dp))
-                            Text("Test APK: ${file.name} • ${file.length() / 1024 / 1024} MB", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold)
-                            Text("পরীক্ষার জন্য প্রস্তুত। এটি Final Release নয়।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
-                        }
-                        websitePreviewFile?.let { preview ->
-                            Spacer(Modifier.height(8.dp))
-                            Text("Website Local Preview প্রস্তুত", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", preview.absolutePath)) })
-                            Text("এটি ফোনের ভিতরের preview; এখনো public hosting নয়।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
-                        }
-                        if (spec!!.stage == NexusBuildStage.TEST_READY || (spec!!.kind == NexusProjectKind.WEBSITE && websitePreviewFile != null)) {
-                            OutlinedTextField(value = feedback, onValueChange = { feedback = it }, modifier = Modifier.fillMaxWidth(), label = { Text("পরীক্ষার Feedback") }, minLines = 2)
-                            Button(enabled = feedback.isNotBlank() && !busy, onClick = {
-                                val next = NexusProjectLifecycle.addFeedback(context, spec!!, feedback)
-                                val revisedDescription = next.description + "\n\nপরবর্তী সংস্করণের feedback:\n" + feedback.trim()
-                                spec = next.copy(description = revisedDescription)
-                                description = revisedDescription
-                                name = next.name
-                                kind = next.kind
-                                NexusProjectLifecycle.saveSnapshot(context, spec!!)
-                                feedback = ""; files = emptyList(); apkFile = null; websitePreviewFile = null
-                                context.getSharedPreferences("nexus_project_artifact", Context.MODE_PRIVATE).edit().remove("path").apply()
-                                context.getSharedPreferences("nexus_project_preview", Context.MODE_PRIVATE).edit().remove("path").apply()
-                                onArtifactsCleared()
-                                status = "Feedback সংরক্ষিত। Version ${spec!!.version}-এর জন্য নতুন AI source তৈরি করো।"
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Feedback পাঠাও • নতুন Test Version") }
-                            if (spec!!.stage == NexusBuildStage.TEST_READY) {
-                                OutlinedButton(enabled = !busy, onClick = {
-                                    spec = NexusProjectLifecycle.requestFinalBuild(context, spec!!)
-                                    status = "Final Build অনুরোধ সংরক্ষিত হয়েছে। Release signing ও release workflow এখনো আলাদা কাজ।"
-                                }, modifier = Modifier.fillMaxWidth()) { Text("Final Build অনুরোধ") }
-                            }
-                        }
-                    }
-                }
-            }
+            Text(kind.label, color = Color(0xFFB8AEC9), fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(description, color = Color(0xFFB8AEC9), fontSize = 11.sp, maxLines = 3)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(selected = kind == NexusProjectKind.ANDROID_APP, onClick = { if (!busy) kind = NexusProjectKind.ANDROID_APP }, enabled = !busy, label = { Text("APK") })
+            FilterChip(selected = kind == NexusProjectKind.WEBSITE, onClick = { if (!busy) kind = NexusProjectKind.WEBSITE }, enabled = !busy, label = { Text("Website") })
+            FilterChip(selected = kind == NexusProjectKind.GODOT_GAME, onClick = { if (!busy) kind = NexusProjectKind.GODOT_GAME }, enabled = !busy, label = { Text("Game") })
+        }
+        OutlinedButton(enabled = !busy, onClick = { iconPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Image, null); Spacer(Modifier.width(7.dp)); Text(if (iconBytes == null) "ঐচ্ছিক: App Icon যোগ করো" else "আইকন: $iconName")
+        }
+        Spacer(Modifier.height(7.dp))
+        Button(
+            enabled = !busy && description.isNotBlank(),
+            onClick = { autoUploadAfterGenerate = true; makeProject() },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8D5BE8))
+        ) {
+            Text(when {
+                busy && spec?.stage == NexusBuildStage.GENERATING -> "AI Source তৈরি হচ্ছে…"
+                busy -> "GitHub-এ আপলোড ও Build চলছে…"
+                kind == NexusProjectKind.ANDROID_APP -> "APK বিল্ডিং শুরু করো"
+                kind == NexusProjectKind.WEBSITE -> "Website তৈরি ও GitHub-এ আপলোড"
+                else -> "Game Source তৈরি ও GitHub-এ আপলোড"
+            })
+        }
+        if (busy) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF9B6CFF))
+        }
+        if (status.isNotBlank()) {
+            Spacer(Modifier.height(7.dp))
+            Text(status, color = Color(0xFFB8AEC9), fontSize = 11.sp)
+        }
+        if (files.isNotEmpty()) {
+            Text("তৈরি হওয়া ফাইল: ${files.size}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (repoUrl.isNotBlank()) {
+            Text("GitHub Repository খুলুন", color = Color(0xFFB99AFF), modifier = Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl))) }.padding(vertical = 5.dp), fontSize = 11.sp)
+        }
+        apkFile?.let { file ->
+            Text("Test APK প্রস্তুত • ${file.length() / 1024 / 1024} MB", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("এখন APK ইনস্টল করে পরীক্ষা করো।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
+        }
+        websitePreviewFile?.let { preview ->
+            Text("Website Preview প্রস্তুত", color = Color(0xFFB99AFF), modifier = Modifier.clickable { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", preview.absolutePath)) }.padding(vertical = 5.dp), fontSize = 11.sp)
+        }
+        if (spec?.stage == NexusBuildStage.TEST_READY || (kind == NexusProjectKind.WEBSITE && websitePreviewFile != null)) {
+            OutlinedTextField(value = feedback, onValueChange = { feedback = it }, modifier = Modifier.fillMaxWidth(), label = { Text("পরীক্ষার Feedback") }, minLines = 2)
+            Button(enabled = feedback.isNotBlank() && !busy, onClick = {
+                val next = NexusProjectLifecycle.addFeedback(context, spec!!, feedback)
+                val revisedDescription = next.description + "\n\nপরবর্তী সংস্করণের feedback:\n" + feedback.trim()
+                spec = next.copy(description = revisedDescription)
+                description = revisedDescription
+                name = next.name
+                kind = next.kind
+                NexusProjectLifecycle.saveSnapshot(context, spec!!)
+                feedback = ""; files = emptyList(); apkFile = null; websitePreviewFile = null
+                context.getSharedPreferences("nexus_project_artifact", Context.MODE_PRIVATE).edit().remove("path").apply()
+                context.getSharedPreferences("nexus_project_preview", Context.MODE_PRIVATE).edit().remove("path").apply()
+                onArtifactsCleared()
+                status = "Feedback সংরক্ষিত। আবার APK বিল্ডিং চাপলে নতুন Version তৈরি হবে।"
+            }, modifier = Modifier.fillMaxWidth()) { Text("Feedback পাঠাও • নতুন Version") }
         }
     }
 }
