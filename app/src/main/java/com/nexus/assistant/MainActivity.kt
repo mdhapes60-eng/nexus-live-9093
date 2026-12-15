@@ -87,11 +87,11 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
 
 @Composable private fun ChatScreen(context:Context,chatId:String,latestApkPath:String,latestPreviewPath:String,onOpenPreview:()->Unit,onInstallLatest:()->Unit,onBuildProject:(NexusProjectKind,String)->Unit,onArtifactReady:(File)->Unit,onWebsitePreviewReady:(File)->Unit,onArtifactsCleared:()->Unit,onNew:()->Unit){
  val sessions=remember{mutableStateListOf<ChatSession>().also{it.addAll(loadSessions(context))}}
+ var inlineBuilder by remember { mutableStateOf(false) }
  var active by remember(chatId){mutableStateOf(chatId)};LaunchedEffect(chatId){active=chatId;inlineBuilder=false}
  var draft by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")};var job by remember{mutableStateOf<Job?>(null)}
  var editIndex by remember{mutableIntStateOf(-1)};var editText by remember{mutableStateOf("")}
  val attachments=remember{mutableStateListOf<ChatAttachment>()}
- var inlineBuilder by remember { mutableStateOf(false) }
  var inlineKind by remember { mutableStateOf(NexusProjectKind.ANDROID_APP) }
  var inlineDescription by remember { mutableStateOf("") }
  fun openInlineBuilder(kind: NexusProjectKind, prompt: String) { inlineKind=kind; inlineDescription=prompt; inlineBuilder=true }
