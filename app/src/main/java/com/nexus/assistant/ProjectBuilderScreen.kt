@@ -89,6 +89,7 @@ fun ProjectBuilderScreen(
         busy = true
         files = emptyList()
         apkFile = null
+        websitePreviewFile = null
         spec = NexusProjectLifecycle.updateStage(context, draft, NexusBuildStage.GENERATING)
         status = "AI source generation শুরু হচ্ছে…"
         scope.launch {
@@ -289,7 +290,7 @@ fun ProjectBuilderScreen(
                                 name = next.name
                                 kind = next.kind
                                 NexusProjectLifecycle.saveSnapshot(context, spec!!)
-                                feedback = ""; files = emptyList(); apkFile = null
+                                feedback = ""; files = emptyList(); apkFile = null; websitePreviewFile = null
                                 status = "Feedback সংরক্ষিত। Version ${spec!!.version}-এর জন্য নতুন AI source তৈরি করো।"
                             }, modifier = Modifier.fillMaxWidth()) { Text("Feedback পাঠাও • নতুন Test Version") }
                             if (spec!!.stage == NexusBuildStage.TEST_READY) {
