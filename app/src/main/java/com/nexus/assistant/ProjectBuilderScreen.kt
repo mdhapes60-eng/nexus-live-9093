@@ -76,7 +76,9 @@ fun ProjectBuilderScreen(
     }
 
     fun makeProject() {
-        val draft = NexusProjectSpec(UUID.randomUUID().toString(), name.trim(), kind, description.trim())
+        val draft = spec?.takeIf { it.stage == NexusBuildStage.DRAFT && it.name == name.trim() && it.kind == kind }
+            ?.copy(description = description.trim())
+            ?: NexusProjectSpec(UUID.randomUUID().toString(), name.trim(), kind, description.trim())
         val invalid = draft.validate()
         if (invalid != null) { status = invalid; return }
         val token = KeyVault.read(context, "GitHub")
@@ -281,7 +283,11 @@ fun ProjectBuilderScreen(
                             OutlinedTextField(value = feedback, onValueChange = { feedback = it }, modifier = Modifier.fillMaxWidth(), label = { Text("পরীক্ষার Feedback") }, minLines = 2)
                             Button(enabled = feedback.isNotBlank() && !busy, onClick = {
                                 val next = NexusProjectLifecycle.addFeedback(context, spec!!, feedback)
-                                spec = next.copy(description = next.description + "\n\nপরবর্তী সংস্করণের feedback:\n" + feedback.trim())
+                                val revisedDescription = next.description + "\n\nপরবর্তী সংস্করণের feedback:\n" + feedback.trim()
+                                spec = next.copy(description = revisedDescription)
+                                description = revisedDescription
+                                name = next.name
+                                kind = next.kind
                                 NexusProjectLifecycle.saveSnapshot(context, spec!!)
                                 feedback = ""; files = emptyList(); apkFile = null
                                 status = "Feedback সংরক্ষিত। Version ${spec!!.version}-এর জন্য নতুন AI source তৈরি করো।"
