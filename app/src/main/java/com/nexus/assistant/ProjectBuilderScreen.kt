@@ -74,10 +74,10 @@ fun ProjectBuilderScreen(
             try {
                 var standalone = html.content
                 files.firstOrNull { it.path.equals("style.css", true) }?.let { css ->
-                    standalone = standalone.replace(Regex("""<link[^>]*href=["']style\\.css["'][^>]*>""", RegexOption.IGNORE_CASE), "<style>\\n${css.content}\\n</style>")
+                    standalone = standalone.replace(Regex("""<link[^>]*href=["']style\.css["'][^>]*>""", RegexOption.IGNORE_CASE), "<style>\n${css.content}\\n</style>")
                 }
                 files.firstOrNull { it.path.equals("app.js", true) }?.let { js ->
-                    standalone = standalone.replace(Regex("""<script[^>]*src=["']app\\.js["'][^>]*></script>""", RegexOption.IGNORE_CASE), "<script>\\n${js.content}\\n</script>")
+                    standalone = standalone.replace(Regex("""<script[^>]*src=["']app\.js["'][^>]*></script>""", RegexOption.IGNORE_CASE), "<script>\n${js.content}\\n</script>")
                 }
                 context.contentResolver.openOutputStream(uri)?.use { it.write(standalone.toByteArray(Charsets.UTF_8)) }
                 status = "সম্পূর্ণ standalone HTML সংরক্ষণ হয়েছে।"
