@@ -42,7 +42,10 @@ object NexusProjectLifecycle {
         val last = history.optJSONObject(history.length() - 1)
         if (last == null || last.optInt("version") != spec.version ||
             last.optString("stage") != spec.stage.name ||
-            last.optBoolean("finalBuild") != spec.finalBuild) {
+            last.optBoolean("finalBuild") != spec.finalBuild ||
+            last.optString("description") != spec.description ||
+            last.optString("repository") != (spec.repository ?: "null") ||
+            last.optString("branch") != spec.branch) {
             history.put(snapshot)
         }
         root.put(spec.id, history)
