@@ -251,7 +251,7 @@ object GitHubTokenClient {
         java.util.zip.ZipInputStream(archiveBytes.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
-                val name = entry.name.replace('\\\\', '/')
+                val name = entry.name.replace('\\', '/')
                 if (!entry.isDirectory && name.endsWith(".apk", true) && !name.split('/').any { it == ".." }) {
                     val out = java.io.File(projectDir, "app-debug.apk")
                     out.outputStream().use { output -> zip.copyTo(output) }
