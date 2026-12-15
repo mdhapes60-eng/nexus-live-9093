@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class NexusProjectKind(val id: String, val label: String) {
-    ANDROID_APP("android", "Android App"), WEBSITE("website", "Website"), GODOT_GAME("godot", "Godot Game");
+    ANDROID_APP("android", "Android App"), WEBSITE("website", "Website"), HTML_GAME("html_game", "Game"), GODOT_GAME("godot", "Godot Game");
     companion object { fun fromId(value: String) = values().firstOrNull { it.id == value } ?: ANDROID_APP }
 }
 enum class NexusBuildStage { DRAFT, GENERATING, UPLOADING, QUEUED, BUILDING, TEST_READY, FEEDBACK, FINAL_REQUESTED, RELEASED, FAILED }
@@ -30,6 +30,7 @@ data class NexusGeneratedFile(val path: String, val content: String)
 object NexusProjectScaffold {
     fun starterFiles(spec: NexusProjectSpec): List<NexusGeneratedFile> = when (spec.kind) {
         NexusProjectKind.WEBSITE -> website(spec)
+        NexusProjectKind.HTML_GAME -> htmlGame(spec)
         NexusProjectKind.ANDROID_APP -> androidApp(spec)
         NexusProjectKind.GODOT_GAME -> godotGame(spec)
     }
@@ -49,6 +50,46 @@ object NexusProjectScaffold {
         NexusGeneratedFile(".github/workflows/android.yml", "name: NEXUS Test APK\non: [push, workflow_dispatch]\npermissions: { contents: read }\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with: { distribution: temurin, java-version: '17' }\n      - uses: gradle/actions/setup-gradle@v4\n        with: { gradle-version: '8.9' }\n      - run: gradle --no-daemon assembleDebug\n      - uses: actions/upload-artifact@v4\n        with:\n          name: nexus-test-apk\n          path: app/build/outputs/apk/debug/app-debug.apk\n          if-no-files-found: error\n"),
         NexusGeneratedFile("README.md", "# " + s.name + "\n\n" + s.description + "\n\nNEXUS Android starter. Test build only; not a signed release.\n")
     )
+    fun androidGameWrapper(s: NexusProjectSpec): List<NexusGeneratedFile> {
+        val wrapper = androidApp(s.copy(kind = NexusProjectKind.ANDROID_APP))
+        return wrapper.filterNot { it.path == "README.md" }.map { file ->
+            if (file.path == "app/src/main/java/com/nexus/generated/MainActivity.kt") file.copy(content = """
+                package com.nexus.generated
+                import android.app.Activity
+                import android.os.Bundle
+                import android.webkit.WebChromeClient
+                import android.webkit.WebView
+                import android.webkit.WebViewClient
+                import android.view.View
+                class MainActivity : Activity() {
+                    override fun onCreate(savedInstanceState: Bundle?) {
+                        super.onCreate(savedInstanceState)
+                        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+                        val game = WebView(this).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = true
+                            webViewClient = WebViewClient()
+                            webChromeClient = WebChromeClient()
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            loadUrl("file:///android_asset/index.html")
+                        }
+                        setContentView(game)
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onBackPressed() { finish() }
+                }
+            """.trimIndent()) else file
+        }
+    }
+
+    private fun htmlGame(s: NexusProjectSpec) = listOf(
+        NexusGeneratedFile("index.html", "<!doctype html><html lang=\"bn\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><title>" + html(s.name) + "</title><link rel=\"stylesheet\" href=\"style.css\"></head><body><main><h1>" + html(s.name) + "</h1><canvas id=\"game\"></canvas><button id=\"start\">খেলা শুরু</button><p id=\"status\">" + html(s.description.take(180)) + "</p></main><script src=\"app.js\"></script></body></html>"),
+        NexusGeneratedFile("style.css", "*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#090611;color:#fff;font-family:system-ui}body{display:grid;place-items:center;min-height:100vh;padding:14px}main{width:min(900px,100%);text-align:center;padding:16px;border:1px solid #543b78;border-radius:22px;background:linear-gradient(145deg,#25153f,#100b1b)}h1{color:#c8aaff}canvas{display:block;width:100%;height:min(58vh,460px);background:radial-gradient(#241744,#080611);border-radius:14px;touch-action:manipulation}button{margin:12px;padding:13px 25px;border:0;border-radius:30px;background:#9865f5;color:white;font-weight:800;font-size:16px}p{color:#c9bedb}"),
+        NexusGeneratedFile("app.js", "const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),status=document.getElementById('status');let score=0,active=false,target={x:120,y:100,r:24};function resize(){const dpr=Math.min(devicePixelRatio||1,2);canvas.width=canvas.clientWidth*dpr;canvas.height=canvas.clientHeight*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);draw()}function draw(){const w=canvas.clientWidth,h=canvas.clientHeight;ctx.clearRect(0,0,w,h);ctx.fillStyle='#b99aff';ctx.beginPath();ctx.arc(target.x,target.y,target.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='white';ctx.font='bold 22px system-ui';ctx.fillText('Score: '+score,16,32)}function move(){target.x=30+Math.random()*Math.max(1,canvas.clientWidth-60);target.y=40+Math.random()*Math.max(1,canvas.clientHeight-80);draw()}canvas.addEventListener('pointerdown',e=>{if(!active)return;const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;if(Math.hypot(x-target.x,y-target.y)<target.r+12){score++;status.textContent='স্কোর: '+score;move()}});document.getElementById('start').addEventListener('click',()=>{score=0;active=true;status.textContent='লক্ষ্যবস্তুতে ট্যাপ করো!';move()});addEventListener('resize',resize);resize();"),
+        NexusGeneratedFile("README.md", "# " + s.name + "\n\n" + s.description + "\n\nNEXUS HTML game source. Android APK is packaged with a local WebView wrapper.\n")
+    )
+
     private fun godotGame(s: NexusProjectSpec) = listOf(
         NexusGeneratedFile("project.godot", "; Engine configuration file.\nconfig_version=5\n[application]\nconfig/name=\"" + godot(s.name) + "\"\nrun/main_scene=\"res://Main.tscn\"\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n"),
         NexusGeneratedFile("Main.tscn", "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n"),
