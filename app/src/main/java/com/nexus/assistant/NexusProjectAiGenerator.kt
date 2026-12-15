@@ -71,7 +71,7 @@ object NexusProjectAiGenerator {
         if (array.length() !in 1..30) throw IllegalStateException("AI সর্বোচ্চ ৩০টি ফাইল তৈরি করতে পারবে।")
         val files = (0 until array.length()).map { i ->
             val item = array.optJSONObject(i) ?: throw IllegalStateException("AI-এর ফাইল #${i + 1} সঠিক JSON নয়।")
-            NexusGeneratedFile(item.optString("path").replace("\\\\", "/").trimStart('/'), item.optString("content"))
+            NexusGeneratedFile(item.optString("path").replace("\\", "/").trimStart('/'), item.optString("content"))
         }.toMutableList()
 
         if (spec.kind == NexusProjectKind.ANDROID_APP) {
