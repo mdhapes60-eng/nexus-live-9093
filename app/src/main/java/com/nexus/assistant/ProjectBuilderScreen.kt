@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
@@ -55,6 +57,17 @@ fun ProjectBuilderScreen(
     var iconName by remember { mutableStateOf("") }
     var apkFile by remember { mutableStateOf<File?>(null) }
     var websitePreviewFile by remember { mutableStateOf<File?>(null) }
+    var showCode by remember { mutableStateOf(false) }
+    var selectedFileIndex by remember { mutableIntStateOf(0) }
+    val htmlDownload = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+        val html = files.firstOrNull { it.path.equals("index.html", true) }
+        if (uri != null && html != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(html.content.toByteArray(Charsets.UTF_8)) }
+                status = "HTML ফাইল সংরক্ষণ হয়েছে।"
+            } catch (e: Exception) { status = "HTML সংরক্ষণ হয়নি: ${e.message}" }
+        }
+    }
     val scope = rememberCoroutineScope()
     val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -83,8 +96,6 @@ fun ProjectBuilderScreen(
             ?: NexusProjectSpec(UUID.randomUUID().toString(), name.trim(), kind, description.trim())
         val invalid = draft.validate()
         if (invalid != null) { status = invalid; return }
-        val token = KeyVault.read(context, "GitHub")
-        if (token.isBlank()) { status = "আগে Settings → GitHub থেকে Token Connect করো।"; return }
         if (AiClient.providers.none { it != "Auto" && KeyVault.read(context, it).isNotBlank() }) {
             status = "আগে Settings-এ Gemini, Groq বা অন্য AI Provider-এর API Key যোগ করো।"; return
         }
@@ -152,11 +163,19 @@ fun ProjectBuilderScreen(
         scope.launch {
             try {
                 val uploadResult = withContext(Dispatchers.IO) {
-                    val safeName = current.name.lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(35).ifBlank { "nexus-project" }
-                    val repositoryName = "nexus-${safeName}-${current.id.take(6)}-v${current.version}"
-                    val repository = GitHubTokenClient.createRepository(token, repositoryName, "NEXUS ${current.kind.label} • Test v${current.version}")
-                    val fullName = repository.optString("full_name")
-                    val branchName = repository.optString("default_branch", "main")
+                    val fullName: String
+                    val branchName: String
+                    if (!current.repository.isNullOrBlank()) {
+                        fullName = current.repository
+                        branchName = current.branch.ifBlank { "main" }
+                        status = "আগের GitHub project-এ Version ${current.version} আপডেট হচ্ছে…"
+                    } else {
+                        val safeName = current.name.lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(35).ifBlank { "nexus-project" }
+                        val repositoryName = "nexus-${safeName}-${current.id.take(6)}-v${current.version}"
+                        val repository = GitHubTokenClient.createRepository(token, repositoryName, "NEXUS ${current.kind.label} • Test v${current.version}")
+                        fullName = repository.optString("full_name")
+                        branchName = repository.optString("default_branch", "main")
+                    }
                     var lastCommit = ""
                     val ordered = files.sortedBy { if (it.path == ".github/workflows/android.yml") 1 else 0 }
                     iconBytes?.let { bytes ->
@@ -233,17 +252,6 @@ fun ProjectBuilderScreen(
         }
     }
 
-    LaunchedEffect(busy, files.size, spec?.stage, autoUploadAfterGenerate) {
-        if (!busy && autoUploadAfterGenerate) {
-            if (files.isNotEmpty()) {
-                autoUploadAfterGenerate = false
-                uploadAndBuild()
-            } else if (spec == null || spec?.stage == NexusBuildStage.FAILED) {
-                autoUploadAfterGenerate = false
-            }
-        }
-    }
-
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Color(0xFF171126), RoundedCornerShape(18.dp)).padding(13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -265,17 +273,17 @@ fun ProjectBuilderScreen(
         }
         Spacer(Modifier.height(7.dp))
         Button(
-            enabled = !busy && description.isNotBlank(),
-            onClick = { autoUploadAfterGenerate = true; makeProject() },
+            enabled = !busy && description.isNotBlank() && files.isEmpty(),
+            onClick = { autoUploadAfterGenerate = false; makeProject() },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8D5BE8))
         ) {
             Text(when {
                 busy && spec?.stage == NexusBuildStage.GENERATING -> "AI Source তৈরি হচ্ছে…"
-                busy -> "GitHub-এ আপলোড ও Build চলছে…"
-                kind == NexusProjectKind.ANDROID_APP -> "APK বিল্ডিং শুরু করো"
-                kind == NexusProjectKind.WEBSITE -> "Website তৈরি ও GitHub-এ আপলোড"
-                else -> "Game Source তৈরি ও GitHub-এ আপলোড"
+                busy -> "কাজ চলছে…"
+                kind == NexusProjectKind.ANDROID_APP -> "কোড তৈরি করো"
+                kind == NexusProjectKind.WEBSITE -> "Website কোড তৈরি করো"
+                else -> "Game কোড তৈরি করো"
             })
         }
         if (busy) {
@@ -287,7 +295,38 @@ fun ProjectBuilderScreen(
             Text(status, color = Color(0xFFB8AEC9), fontSize = 11.sp)
         }
         if (files.isNotEmpty()) {
-            Text("তৈরি হওয়া ফাইল: ${files.size}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            val selectedFile = files.getOrNull(selectedFileIndex.coerceIn(0, files.lastIndex))
+            Column(Modifier.fillMaxWidth().padding(top = 9.dp).background(Color(0xFF100B1C), RoundedCornerShape(14.dp)).padding(10.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { showCode = !showCode }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("▶ 🖥️ তৈরি করা অ্যাপ/গেমের কোড (ট্যাপ করে দেখুন)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${files.size}টি source file • ${kind.label}", color = Color(0xFFB8AEC9), fontSize = 10.sp)
+                    }
+                    Text(if (showCode) "▲" else "▼", color = Color(0xFFB99AFF))
+                }
+                if (showCode && selectedFile != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        files.forEachIndexed { index, file ->
+                            FilterChip(selected = selectedFileIndex == index, onClick = { selectedFileIndex = index }, label = { Text(file.path.substringAfterLast('/'), fontSize = 9.sp) })
+                        }
+                    }
+                    Text(selectedFile.path, color = Color(0xFFB99AFF), fontSize = 10.sp)
+                    Text(selectedFile.content, color = Color(0xFFE5DDF2), fontSize = 10.sp, modifier = Modifier.fillMaxWidth().heightIn(max = 210.dp).verticalScroll(rememberScrollState()).background(Color(0xFF090610), RoundedCornerShape(8.dp)).padding(8.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (websitePreviewFile != null) OutlinedButton(onClick = { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", websitePreviewFile!!.absolutePath)) }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)) { Text("▶ ফুল-স্ক্রিন", fontSize = 10.sp) }
+                    if (files.any { it.path.equals("index.html", true) }) OutlinedButton(onClick = { htmlDownload.launch("${name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.html") }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)) { Text("⬇ HTML", fontSize = 10.sp) }
+                    if (kind == NexusProjectKind.ANDROID_APP) Button(enabled = !busy, onClick = { uploadAndBuild() }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8D5BE8))) { Text("⚡ APK", fontSize = 10.sp) }
+                    OutlinedButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        val allCode = files.joinToString("\n\n") { "// ${it.path}\n${it.content}" }
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS Project", allCode))
+                        status = "সব source code কপি হয়েছে।"
+                    }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)) { Text("📋 কপি", fontSize = 10.sp) }
+                }
+            }
         }
         if (repoUrl.isNotBlank()) {
             Text("GitHub Repository খুলুন", color = Color(0xFFB99AFF), modifier = Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl))) }.padding(vertical = 5.dp), fontSize = 11.sp)
