@@ -157,4 +157,112 @@ object GitHubTokenClient {
         } finally { connection.disconnect() }
     }
 
+
+    /** Latest push/manual run for the branch; unlike latestWorkflowRun this includes push events. */
+    fun latestWorkflowRunAny(token: String, repository: String, branch: String): JSONObject? {
+        val encodedBranch = java.net.URLEncoder.encode(branch, "UTF-8")
+        val endpoint = "https://api.github.com/repos/$repository/actions/runs?branch=$encodedBranch&per_page=1"
+        val connection = apiConnection(token, endpoint, "GET")
+        try {
+            val status = connection.responseCode
+            val raw = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("Workflow status পাওয়া যায়নি: HTTP $status")
+            return JSONObject(raw).optJSONArray("workflow_runs")?.optJSONObject(0)
+        } finally { connection.disconnect() }
+    }
+
+    /** Uploads an image without corrupting its binary bytes. */
+    fun writeBinaryProjectFile(token: String, repository: String, path: String, bytes: ByteArray, message: String, branch: String = "main"): String {
+        require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) { "আইকন ৫ MB-এর মধ্যে হতে হবে।" }
+        require(path.isNotBlank() && !path.startsWith("/") && !path.split("/").any { it == ".." }) { "ফাইলের path নিরাপদ নয়।" }
+        val encodedPath = path.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val endpoint = "https://api.github.com/repos/$repository/contents/$encodedPath"
+        var existingSha: String? = null
+        val lookup = apiConnection(token, endpoint, "GET")
+        try {
+            val status = lookup.responseCode
+            val raw = (if (status in 200..299) lookup.inputStream else lookup.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status in 200..299) existingSha = JSONObject(raw).optString("sha").takeIf { it.isNotBlank() }
+            else if (status != 404) throw IllegalStateException("আইকনের পুরোনো ফাইল পড়া যায়নি: HTTP $status")
+        } finally { lookup.disconnect() }
+        val payload = JSONObject().put("message", message)
+            .put("content", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            .put("branch", branch)
+        existingSha?.let { payload.put("sha", it) }
+        val write = apiConnection(token, endpoint, "PUT", payload)
+        try {
+            val status = write.responseCode
+            val raw = (if (status in 200..299) write.inputStream else write.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("আইকন আপলোড হয়নি: HTTP $status")
+            return JSONObject(raw).optJSONObject("commit")?.optString("sha").orEmpty()
+        } finally { write.disconnect() }
+    }
+
+    /** Downloads the named Actions artifact and safely extracts the first APK into app-private storage. */
+    fun downloadRunApk(token: String, repository: String, runId: Long, destination: java.io.File): java.io.File {
+        val api = apiConnection(token, "https://api.github.com/repos/$repository/actions/runs/$runId/artifacts?per_page=100", "GET")
+        val artifactUrl: String
+        try {
+            val status = api.responseCode
+            val raw = (if (status in 200..299) api.inputStream else api.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("Build artifact তালিকা পাওয়া যায়নি: HTTP $status")
+            val artifacts = JSONObject(raw).optJSONArray("artifacts") ?: org.json.JSONArray()
+            var selected: JSONObject? = null
+            for (i in 0 until artifacts.length()) {
+                val item = artifacts.optJSONObject(i) ?: continue
+                if (!item.optBoolean("expired", false) && (item.optString("name") == "nexus-test-apk" || item.optString("name") == "nexus-debug-apk")) {
+                    selected = item
+                    break
+                }
+            }
+            if (selected == null) throw IllegalStateException("Build সফল হলেও nexus-test-apk artifact পাওয়া যায়নি।")
+            artifactUrl = selected.optString("archive_download_url")
+            if (artifactUrl.isBlank()) throw IllegalStateException("Artifact download URL পাওয়া যায়নি।")
+        } finally { api.disconnect() }
+
+        val request = (URL(artifactUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        }
+        val archiveBytes: ByteArray
+        try {
+            val status = request.responseCode
+            if (status in 300..399) {
+                val location = request.getHeaderField("Location") ?: throw IllegalStateException("Artifact redirect পাওয়া যায়নি।")
+                request.disconnect()
+                val redirected = (URL(location).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 60000 }
+                try {
+                    if (redirected.responseCode !in 200..299) throw IllegalStateException("Artifact download ব্যর্থ: HTTP ${redirected.responseCode}")
+                    archiveBytes = redirected.inputStream.use { it.readBytes() }
+                } finally { redirected.disconnect() }
+            } else {
+                if (status !in 200..299) throw IllegalStateException("Artifact download ব্যর্থ: HTTP $status")
+                archiveBytes = request.inputStream.use { it.readBytes() }
+            }
+        } finally { request.disconnect() }
+
+        if (archiveBytes.isEmpty() || archiveBytes.size > 150 * 1024 * 1024) throw IllegalStateException("Artifact ফাইল খালি বা ১৫০ MB-এর বেশি।")
+        val root = java.io.File(destination, "nexus-artifacts").apply { mkdirs() }
+        val projectDir = java.io.File(root, "run-$runId").apply { mkdirs() }
+        val apk = java.io.File(projectDir, "app-debug.apk")
+        java.util.zip.ZipInputStream(archiveBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val name = entry.name.replace('\\\\', '/')
+                if (!entry.isDirectory && name.endsWith(".apk", true) && !name.split('/').any { it == ".." }) {
+                    val out = java.io.File(projectDir, "app-debug.apk")
+                    out.outputStream().use { output -> zip.copyTo(output) }
+                    break
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        if (!apk.exists() || apk.length() < 1024) throw IllegalStateException("Artifact ZIP-এ APK পাওয়া যায়নি।")
+        return apk
+    }
+
 }
