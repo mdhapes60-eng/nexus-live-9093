@@ -35,14 +35,14 @@ object NexusProjectAiGenerator {
             """.trimIndent()
         }
         val previousProjectContext = if (previousFiles.isEmpty()) "এটি নতুন project; আগের source নেই।" else buildString {
-            append("এটি আগের চলমান project-এর নতুন version। আগের feature, design, working interactions ও file structure অকারণে বাদ দেবে না। User-এর নতুন নির্দেশনা অনুযায়ী প্রয়োজনীয় পরিবর্তন করে সব প্রয়োজনীয় file-এর সম্পূর্ণ updated source ফেরত দেবে.\\n")
+            append("এটি আগের চলমান project-এর নতুন version। আগের feature, design, working interactions ও file structure অকারণে বাদ দেবে না। User-এর নতুন নির্দেশনা অনুযায়ী প্রয়োজনীয় পরিবর্তন করে সব প্রয়োজনীয় file-এর সম্পূর্ণ updated source ফেরত দেবে.\n")
             var remaining = 52000
             previousFiles.take(16).forEach { file ->
                 if (remaining > 0) {
                     val content = file.content.take(remaining.coerceAtMost(9000))
-                    append("\\n--- EXISTING FILE: " + file.path + " ---\\n")
+                    append("\n--- EXISTING FILE: " + file.path + " ---\n")
                     append(content)
-                    append("\\n--- END FILE ---\\n")
+                    append("\n--- END FILE ---\n")
                     remaining -= content.length
                 }
             }
