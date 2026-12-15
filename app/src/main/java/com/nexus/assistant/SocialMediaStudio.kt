@@ -25,6 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val SocialInk = Color(0xFF0B0716)
 private val SocialPanel = Color(0xFF171126)
@@ -50,6 +53,8 @@ fun SocialMediaStudioScreen(context: Context, onBack: () -> Unit) {
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var videoName by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ভিডিওর বিষয় লিখে ক্যাপশন তৈরি করো।") }
+    var generating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -102,6 +107,57 @@ fun SocialMediaStudioScreen(context: Context, onBack: () -> Unit) {
             .putString("platform", platform.name).putString("topic", topic).putString("details", details)
             .putString("tone", tone).putString("language", language).putString("title", title)
             .putString("caption", caption).putString("hashtags", hashtags).apply()
+    }
+
+    fun makeAiContent() {
+        val cleanTopic = topic.trim()
+        if (cleanTopic.isBlank()) {
+            status = "ভিডিওর বিষয় বা টপিক লিখতে হবে।"
+            return
+        }
+        val provider = context.getSharedPreferences("nexus_settings", 0).getString("provider", "Auto") ?: "Auto"
+        val prompt = """
+            তুমি একজন অভিজ্ঞ বাংলা Social Media Content Strategist।
+            প্ল্যাটফর্ম: ${platform.label}
+            ভিডিওর বিষয়: ${cleanTopic}
+            বিস্তারিত: ${details.trim().ifBlank { "দেওয়া হয়নি" }}
+            ভাষা: ${language}
+            টোন: ${tone}
+            ${platform.label}-এর জন্য স্বাভাবিক, আকর্ষণীয় ও প্রাসঙ্গিক কনটেন্ট তৈরি করো।
+            অতিরঞ্জিত বা মিথ্যা দাবি করবে না। অপ্রাসঙ্গিক ট্রেন্ডিং হ্যাশট্যাগ দেবে না।
+            ঠিক এই ফরম্যাটে উত্তর দাও:
+            TITLE: একটি সংক্ষিপ্ত টাইটেল
+            CAPTION: পোস্টের জন্য সম্পূর্ণ ক্যাপশন
+            HASHTAGS: ৫ থেকে ৮টি প্রাসঙ্গিক হ্যাশট্যাগ
+        """.trimIndent()
+        generating = true
+        status = "সংযুক্ত AI Provider দিয়ে ক্যাপশন তৈরি হচ্ছে…"
+        scope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) { AiClient.ask(context, provider, prompt) }
+                val match = Regex("(?is)TITLE\\s*:\\s*(.*?)\\s*CAPTION\\s*:\\s*(.*?)\\s*HASHTAGS\\s*:\\s*(.*)").find(raw)
+                if (match != null) {
+                    title = match.groupValues[1].trim().take(120)
+                    caption = match.groupValues[2].trim()
+                    hashtags = match.groupValues[3].trim().lineSequence().joinToString(" ") { it.trim() }
+                } else {
+                    title = topic.trim().take(90)
+                    caption = raw.trim()
+                    hashtags = Regex("[\\p{L}\\p{N}]+").findAll(topic.lowercase(Locale.ROOT))
+                        .map { "#${it.value}" }.distinct().take(5).joinToString(" ")
+                }
+                context.getSharedPreferences("nexus_social_drafts", Context.MODE_PRIVATE).edit()
+                    .putString("platform", platform.name).putString("topic", topic).putString("details", details)
+                    .putString("tone", tone).putString("language", language).putString("title", title)
+                    .putString("caption", caption).putString("hashtags", hashtags).apply()
+                status = "${platform.label}-এর জন্য AI কনটেন্ট তৈরি হয়েছে।"
+            } catch (e: Exception) {
+                makeContent()
+                status = "AI Provider পাওয়া যায়নি; স্থানীয় টেমপ্লেট দিয়ে খসড়া তৈরি হয়েছে। ${e.message ?: ""}".trim()
+            } finally {
+                generating = false
+            }
+        }
     }
 
     fun copyText(value: String, label: String) {
@@ -180,8 +236,8 @@ fun SocialMediaStudioScreen(context: Context, onBack: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 FilterChip(selected = language == "English", onClick = { language = "English" }, label = { Text("English") })
             }
-            Button(onClick = { makeContent() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = SocialViolet)) {
-                Text("✨ ক্যাপশন ও হ্যাশট্যাগ তৈরি করো")
+            Button(enabled = !generating, onClick = { makeAiContent() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = SocialViolet)) {
+                Text(if (generating) "AI তৈরি করছে…" else "✨ AI দিয়ে ক্যাপশন ও হ্যাশট্যাগ তৈরি করো")
             }
             if (caption.isNotBlank()) {
                 Spacer(Modifier.height(12.dp))
