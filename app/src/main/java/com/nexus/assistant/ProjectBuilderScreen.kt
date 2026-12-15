@@ -38,7 +38,8 @@ fun ProjectBuilderScreen(
     initialKind: NexusProjectKind = NexusProjectKind.ANDROID_APP,
     initialDescription: String = "",
     onArtifactReady: (File) -> Unit = {},
-    onWebsitePreviewReady: (File) -> Unit = {}
+    onWebsitePreviewReady: (File) -> Unit = {},
+    onArtifactsCleared: () -> Unit = {}
 ) {
     var name by remember { mutableStateOf("") }
     var description by remember(initialDescription) { mutableStateOf(initialDescription) }
@@ -90,6 +91,9 @@ fun ProjectBuilderScreen(
         files = emptyList()
         apkFile = null
         websitePreviewFile = null
+        context.getSharedPreferences("nexus_project_artifact", Context.MODE_PRIVATE).edit().remove("path").apply()
+        context.getSharedPreferences("nexus_project_preview", Context.MODE_PRIVATE).edit().remove("path").apply()
+        onArtifactsCleared()
         spec = NexusProjectLifecycle.updateStage(context, draft, NexusBuildStage.GENERATING)
         status = "AI source generation শুরু হচ্ছে…"
         scope.launch {
@@ -291,6 +295,9 @@ fun ProjectBuilderScreen(
                                 kind = next.kind
                                 NexusProjectLifecycle.saveSnapshot(context, spec!!)
                                 feedback = ""; files = emptyList(); apkFile = null; websitePreviewFile = null
+                                context.getSharedPreferences("nexus_project_artifact", Context.MODE_PRIVATE).edit().remove("path").apply()
+                                context.getSharedPreferences("nexus_project_preview", Context.MODE_PRIVATE).edit().remove("path").apply()
+                                onArtifactsCleared()
                                 status = "Feedback সংরক্ষিত। Version ${spec!!.version}-এর জন্য নতুন AI source তৈরি করো।"
                             }, modifier = Modifier.fillMaxWidth()) { Text("Feedback পাঠাও • নতুন Test Version") }
                             if (spec!!.stage == NexusBuildStage.TEST_READY) {
