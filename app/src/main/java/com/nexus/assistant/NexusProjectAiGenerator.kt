@@ -68,11 +68,13 @@ object NexusProjectAiGenerator {
         val paths = files.map { it.path }.toSet()
         val missing = required.filterNot { it in paths }
         if (missing.isNotEmpty()) throw IllegalStateException("AI source-এ প্রয়োজনীয় ফাইল নেই: ${missing.joinToString()}")
-        if (spec.kind == NexusProjectKind.ANDROID_APP && files.none { it.path == ".github/workflows/android.yml" }) {
+        if (spec.kind == NexusProjectKind.ANDROID_APP) {
             val workflow = NexusProjectScaffold.starterFiles(spec).firstOrNull { it.path == ".github/workflows/android.yml" }
-            if (workflow != null) return (files + workflow).also {
-                val err = NexusProjectLifecycle.validateGeneratedFiles(it)
+            if (workflow != null) {
+                val stableFiles = files.filterNot { it.path == ".github/workflows/android.yml" } + workflow
+                val err = NexusProjectLifecycle.validateGeneratedFiles(stableFiles)
                 if (err != null) throw IllegalStateException(err)
+                return stableFiles
             }
         }
         return files
