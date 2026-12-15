@@ -142,10 +142,18 @@ fun ProjectBuilderScreen(
                     val ordered = files.sortedBy { if (it.path == ".github/workflows/android.yml") 1 else 0 }
                     iconBytes?.let { bytes ->
                         GitHubTokenClient.writeBinaryProjectFile(token, fullName, "assets/project-icon.png", bytes, "NEXUS: add project icon", branchName)
+                        if (current.kind == NexusProjectKind.ANDROID_APP) {
+                            GitHubTokenClient.writeBinaryProjectFile(token, fullName, "app/src/main/res/drawable/project_icon.png", bytes, "NEXUS: set Android launcher icon", branchName)
+                        }
                     }
                     ordered.forEachIndexed { index, file ->
                         status = "GitHub-এ source upload হচ্ছে… ${index + 1}/${ordered.size}"
-                        lastCommit = GitHubTokenClient.writeProjectFile(token, fullName, file.path, file.content, "NEXUS: add ${file.path}", branchName)
+                        var content = file.content
+                        if (file.path == "app/src/main/AndroidManifest.xml" && iconBytes != null) {
+                            if (content.contains("android:icon=")) content = content.replace(Regex("android:icon=\\"[^\\"]*\\""), "android:icon=\\"@drawable/project_icon\\"")
+                            else content = content.replace("<application", "<application android:icon=\\"@drawable/project_icon\\"")
+                        }
+                        lastCommit = GitHubTokenClient.writeProjectFile(token, fullName, file.path, content, "NEXUS: add ${file.path}", branchName)
                     }
                     Triple(fullName, branchName, lastCommit)
                 }
