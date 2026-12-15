@@ -72,9 +72,25 @@ fun ProjectBuilderScreen(
         val html = files.firstOrNull { it.path.equals("index.html", true) }
         if (uri != null && html != null) {
             try {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(html.content.toByteArray(Charsets.UTF_8)) }
-                status = "HTML ফাইল সংরক্ষণ হয়েছে।"
+                var standalone = html.content
+                files.firstOrNull { it.path.equals("style.css", true) }?.let { css ->
+                    standalone = standalone.replace(Regex("""<link[^>]*href=["']style\\.css["'][^>]*>""", RegexOption.IGNORE_CASE), "<style>\\n${css.content}\\n</style>")
+                }
+                files.firstOrNull { it.path.equals("app.js", true) }?.let { js ->
+                    standalone = standalone.replace(Regex("""<script[^>]*src=["']app\\.js["'][^>]*></script>""", RegexOption.IGNORE_CASE), "<script>\\n${js.content}\\n</script>")
+                }
+                context.contentResolver.openOutputStream(uri)?.use { it.write(standalone.toByteArray(Charsets.UTF_8)) }
+                status = "সম্পূর্ণ standalone HTML সংরক্ষণ হয়েছে।"
             } catch (e: Exception) { status = "HTML সংরক্ষণ হয়নি: ${e.message}" }
+        }
+    }
+    val apkDownload = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri ->
+        val apk = apkFile
+        if (uri != null && apk != null && apk.isFile) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { output -> apk.inputStream().use { it.copyTo(output) } }
+                status = "APK ডাউনলোড/সংরক্ষণ হয়েছে।"
+            } catch (e: Exception) { status = "APK সংরক্ষণ হয়নি: ${e.message}" }
         }
     }
     val scope = rememberCoroutineScope()
@@ -348,7 +364,10 @@ fun ProjectBuilderScreen(
         }
         apkFile?.let { file ->
             Text("Test APK প্রস্তুত • ${file.length() / 1024 / 1024} MB", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("এখন APK ইনস্টল করে পরীক্ষা করো।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("ইনস্টল করে পরীক্ষা করো।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
+                OutlinedButton(onClick = { apkDownload.launch("${name.replace(Regex("[^A-Za-z0-9_-]"), "_")}-v${spec?.version ?: 1}.apk") }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)) { Text("⬇ APK ডাউনলোড", fontSize = 10.sp) }
+            }
         }
         websitePreviewFile?.let { preview ->
             Text("Website Preview প্রস্তুত", color = Color(0xFFB99AFF), modifier = Modifier.clickable { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", preview.absolutePath)) }.padding(vertical = 5.dp), fontSize = 11.sp)
