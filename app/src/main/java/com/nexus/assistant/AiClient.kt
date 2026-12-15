@@ -83,17 +83,31 @@ object AiClient {
         for (provider in order) {
             val key = KeyVault.read(context, provider)
             if (key.isBlank()) continue
-            val received = StringBuilder()
-            try {
-                streamProvider(provider, key, prompt, attachments) { piece ->
-                    received.append(piece)
-                    onChunk(piece)
+            var attempt = 0
+            while (true) {
+                val received = StringBuilder()
+                try {
+                    streamProvider(provider, key, prompt, attachments) { piece ->
+                        received.append(piece)
+                        onChunk(piece)
+                    }
+                    if (received.isNotEmpty()) return received.toString()
+                    throw IllegalStateException("খালি উত্তর এসেছে")
+                } catch (e: Exception) {
+                    if (received.isNotEmpty()) throw IllegalStateException("স্ট্রিম মাঝপথে বন্ধ হয়েছে: ${e.message ?: "সংযোগ সমস্যা"}")
+                    val canRetry = attempt == 0 && NexusRecovery.isAutoRetryEnabled(context) &&
+                        NexusRecovery.isTransientNetworkFailure(e)
+                    if (canRetry) {
+                        try { Thread.sleep(NexusRecovery.retryDelayMillis(attempt)) } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw CancellationException("অনুরোধ বাতিল করা হয়েছে।")
+                        }
+                        attempt++
+                        continue
+                    }
+                    errors.add("$provider: ${e.message ?: "সংযোগ ব্যর্থ"}")
+                    break
                 }
-                if (received.isNotEmpty()) return received.toString()
-                throw IllegalStateException("খালি উত্তর এসেছে")
-            } catch (e: Exception) {
-                if (received.isNotEmpty()) throw IllegalStateException("স্ট্রিম মাঝপথে বন্ধ হয়েছে: ${e.message ?: "সংযোগ সমস্যা"}")
-                errors.add("$provider: ${e.message ?: "সংযোগ ব্যর্থ"}")
             }
         }
         if (errors.isEmpty()) throw IllegalStateException("Settings-এ অন্তত একটি Provider-এর API Key যোগ করো।")
