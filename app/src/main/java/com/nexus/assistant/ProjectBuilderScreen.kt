@@ -43,7 +43,7 @@ fun ProjectBuilderScreen(
     onWebsitePreviewReady: (File) -> Unit = {},
     onArtifactsCleared: () -> Unit = {}
 ) {
-    var name by remember(initialDescription) { mutableStateOf("NEXUS Project " + UUID.randomUUID().toString().take(6)) }
+    var name by remember { mutableStateOf("NEXUS Project " + UUID.randomUUID().toString().take(6)) }
     var description by remember(initialDescription) { mutableStateOf(initialDescription) }
     var kind by remember(initialKind) { mutableStateOf(initialKind) }
     var spec by remember { mutableStateOf<NexusProjectSpec?>(null) }
@@ -59,6 +59,15 @@ fun ProjectBuilderScreen(
     var websitePreviewFile by remember { mutableStateOf<File?>(null) }
     var showCode by remember { mutableStateOf(false) }
     var selectedFileIndex by remember { mutableIntStateOf(0) }
+    var revisionPending by remember { mutableStateOf(false) }
+    var lastDescription by remember { mutableStateOf(initialDescription) }
+    LaunchedEffect(initialDescription) {
+        if (initialDescription != lastDescription) {
+            lastDescription = initialDescription
+            revisionPending = true
+            status = "আগের project-এর নতুন নির্দেশনা পাওয়া গেছে। কোড আপডেট করতে প্রস্তুত।"
+        }
+    }
     val htmlDownload = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
         val html = files.firstOrNull { it.path.equals("index.html", true) }
         if (uri != null && html != null) {
@@ -91,9 +100,13 @@ fun ProjectBuilderScreen(
     }
 
     fun makeProject() {
-        val draft = spec?.takeIf { it.stage == NexusBuildStage.DRAFT && it.name == name.trim() && it.kind == kind }
-            ?.copy(description = description.trim())
-            ?: NexusProjectSpec(UUID.randomUUID().toString(), name.trim(), kind, description.trim())
+        val previousFiles = files
+        val existing = spec?.takeIf { it.name == name.trim() && it.kind == kind }
+        val draft = when {
+            existing == null -> NexusProjectSpec(UUID.randomUUID().toString(), name.trim(), kind, description.trim())
+            existing.stage == NexusBuildStage.DRAFT -> existing.copy(description = description.trim())
+            else -> existing.copy(description = description.trim(), version = existing.version + 1, stage = NexusBuildStage.DRAFT, finalBuild = false)
+        }
         val invalid = draft.validate()
         if (invalid != null) { status = invalid; return }
         if (AiClient.providers.none { it != "Auto" && KeyVault.read(context, it).isNotBlank() }) {
@@ -106,12 +119,13 @@ fun ProjectBuilderScreen(
         context.getSharedPreferences("nexus_project_artifact", Context.MODE_PRIVATE).edit().remove("path").apply()
         context.getSharedPreferences("nexus_project_preview", Context.MODE_PRIVATE).edit().remove("path").apply()
         onArtifactsCleared()
+        revisionPending = false
         spec = NexusProjectLifecycle.updateStage(context, draft, NexusBuildStage.GENERATING)
         status = "AI source generation শুরু হচ্ছে…"
         scope.launch {
             try {
                 val generated = withContext(Dispatchers.IO) {
-                    NexusProjectAiGenerator.generate(context, draft) { progress ->
+                    NexusProjectAiGenerator.generate(context, draft, previousFiles) { progress ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post { status = progress }
                     }
                 }
@@ -273,7 +287,7 @@ fun ProjectBuilderScreen(
         }
         Spacer(Modifier.height(7.dp))
         Button(
-            enabled = !busy && description.isNotBlank() && files.isEmpty(),
+            enabled = !busy && description.isNotBlank() && (files.isEmpty() || revisionPending),
             onClick = { autoUploadAfterGenerate = false; makeProject() },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8D5BE8))
@@ -281,6 +295,7 @@ fun ProjectBuilderScreen(
             Text(when {
                 busy && spec?.stage == NexusBuildStage.GENERATING -> "AI Source তৈরি হচ্ছে…"
                 busy -> "কাজ চলছে…"
+                revisionPending -> "আগের project-এর কোড আপডেট করো"
                 kind == NexusProjectKind.ANDROID_APP -> "কোড তৈরি করো"
                 kind == NexusProjectKind.WEBSITE -> "Website কোড তৈরি করো"
                 else -> "Game কোড তৈরি করো"
