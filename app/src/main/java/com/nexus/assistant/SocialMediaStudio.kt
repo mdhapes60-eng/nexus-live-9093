@@ -92,7 +92,7 @@ fun SocialMediaStudioScreen(context: Context, onBack: () -> Unit) {
                 append("\n\n")
                 append(cleanDetails)
             }
-            append("\n\nতোমার মতামত কমেন্টে জানাও!")
+            append(if (language == "English") "\n\nTell us what you think in the comments!" else "\n\nতোমার মতামত কমেন্টে জানাও!")
         }
         val tokens = Regex("[\\p{L}\\p{N}]+").findAll(cleanTopic.lowercase(Locale.ROOT))
             .map { it.value }.filter { it.length > 1 }.distinct().take(4).toList()
