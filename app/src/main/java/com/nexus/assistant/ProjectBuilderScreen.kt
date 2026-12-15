@@ -147,7 +147,7 @@ fun ProjectBuilderScreen(
                 }
                 val invalidFiles = NexusProjectLifecycle.validateGeneratedFiles(generated)
                 if (invalidFiles != null) throw IllegalStateException(invalidFiles)
-                if (draft.kind == NexusProjectKind.WEBSITE) {
+                if (draft.kind == NexusProjectKind.WEBSITE || draft.kind == NexusProjectKind.HTML_GAME) {
                     val previewIndex = withContext(Dispatchers.IO) {
                         val base = File(context.filesDir, "nexus-previews/${draft.id}-v${draft.version}").apply { mkdirs() }.canonicalFile
                         generated.forEach { source ->
@@ -207,10 +207,17 @@ fun ProjectBuilderScreen(
                         branchName = repository.optString("default_branch", "main")
                     }
                     var lastCommit = ""
-                    val ordered = files.sortedBy { if (it.path == ".github/workflows/android.yml") 1 else 0 }
+                    val sourceFiles = if (current.kind == NexusProjectKind.HTML_GAME) {
+                        val wrapper = NexusProjectScaffold.androidGameWrapper(current)
+                        val assets = files.filter { it.path != "README.md" }.map { file ->
+                            NexusGeneratedFile("app/src/main/assets/" + file.path, file.content)
+                        }
+                        files + wrapper + assets
+                    } else files
+                    val ordered = sourceFiles.sortedBy { if (it.path == ".github/workflows/android.yml") 1 else 0 }
                     iconBytes?.let { bytes ->
                         GitHubTokenClient.writeBinaryProjectFile(token, fullName, "assets/project-icon.png", bytes, "NEXUS: add project icon", branchName)
-                        if (current.kind == NexusProjectKind.ANDROID_APP) {
+                        if (current.kind == NexusProjectKind.ANDROID_APP || current.kind == NexusProjectKind.HTML_GAME) {
                             GitHubTokenClient.writeBinaryProjectFile(token, fullName, "app/src/main/res/drawable/project_icon.png", bytes, "NEXUS: set Android launcher icon", branchName)
                         }
                     }
@@ -230,7 +237,7 @@ fun ProjectBuilderScreen(
                 NexusProjectLifecycle.saveSnapshot(context, updated)
                 spec = updated
                 status = "Source ও নির্বাচিত আইকন আপলোড সম্পন্ন।"
-                if (current.kind != NexusProjectKind.ANDROID_APP) {
+                if (current.kind == NexusProjectKind.WEBSITE || current.kind == NexusProjectKind.GODOT_GAME) {
                     status = if (current.kind == NexusProjectKind.WEBSITE)
                         "Website source GitHub-এ আপলোড হয়েছে। Preview/hosting deploy পরের সংযুক্ত ধাপ; এখনো live URL তৈরি হয়নি।"
                     else "Godot project source GitHub-এ আপলোড হয়েছে। Android export-এর জন্য Godot export templates প্রয়োজন; এখনো APK তৈরি হয়নি।"
@@ -296,7 +303,7 @@ fun ProjectBuilderScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = kind == NexusProjectKind.ANDROID_APP, onClick = { if (!busy) kind = NexusProjectKind.ANDROID_APP }, enabled = !busy, label = { Text("APK") })
             FilterChip(selected = kind == NexusProjectKind.WEBSITE, onClick = { if (!busy) kind = NexusProjectKind.WEBSITE }, enabled = !busy, label = { Text("Website") })
-            FilterChip(selected = kind == NexusProjectKind.GODOT_GAME, onClick = { if (!busy) kind = NexusProjectKind.GODOT_GAME }, enabled = !busy, label = { Text("Game") })
+            FilterChip(selected = kind == NexusProjectKind.HTML_GAME, onClick = { if (!busy) kind = NexusProjectKind.HTML_GAME }, enabled = !busy, label = { Text("Game • APK") })
         }
         OutlinedButton(enabled = !busy, onClick = { iconPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Image, null); Spacer(Modifier.width(7.dp)); Text(if (iconBytes == null) "ঐচ্ছিক: App Icon যোগ করো" else "আইকন: $iconName")
@@ -314,7 +321,8 @@ fun ProjectBuilderScreen(
                 revisionPending -> "আগের project-এর কোড আপডেট করো"
                 kind == NexusProjectKind.ANDROID_APP -> "কোড তৈরি করো"
                 kind == NexusProjectKind.WEBSITE -> "Website কোড তৈরি করো"
-                else -> "Game কোড তৈরি করো"
+                kind == NexusProjectKind.HTML_GAME -> "Game কোড তৈরি করো"
+                else -> "Godot Source তৈরি করো"
             })
         }
         if (busy) {
@@ -349,7 +357,7 @@ fun ProjectBuilderScreen(
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (websitePreviewFile != null) OutlinedButton(onClick = { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", websitePreviewFile!!.absolutePath)) }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)) { Text("▶ ফুল-স্ক্রিন", fontSize = 10.sp) }
                     if (files.any { it.path.equals("index.html", true) }) OutlinedButton(onClick = { htmlDownload.launch("${name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.html") }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)) { Text("⬇ HTML", fontSize = 10.sp) }
-                    if (kind == NexusProjectKind.ANDROID_APP) Button(enabled = !busy, onClick = { uploadAndBuild() }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8D5BE8))) { Text("⚡ APK", fontSize = 10.sp) }
+                    if (kind == NexusProjectKind.ANDROID_APP || kind == NexusProjectKind.HTML_GAME) Button(enabled = !busy, onClick = { uploadAndBuild() }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8D5BE8))) { Text("⚡ APK", fontSize = 10.sp) }
                     OutlinedButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         val allCode = files.joinToString("\n\n") { "// ${it.path}\n${it.content}" }
