@@ -22,3 +22,6 @@ Nexus will use Android-supported APIs and user-granted permissions. Background m
 
 ## Build
 The GitHub Actions workflow builds a debug APK on pushes to main and manual dispatch. This is an engineering preview, not a Play Store release. Release signing and Play policy review are separate steps.
+
+
+Hands-free wake acknowledgement: saying “Hey NEXUS” alone makes NEXUS respond “হ্যাঁ, বলো—আমি শুনছি।” Neural voice generation uses bounded network timeouts (8s connect / 15s read) so a slow TTS request falls back to the phone's Bengali TTS instead of waiting indefinitely.

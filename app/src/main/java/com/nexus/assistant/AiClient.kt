@@ -45,6 +45,8 @@ object KeyVault {
     }
 }
 
+data class AiAttachment(val name:String,val mimeType:String,val data:ByteArray)
+
 object AiClient {
     @Volatile private var activeStreamConnection: HttpURLConnection? = null
 
@@ -74,31 +76,63 @@ object AiClient {
     }
 
 
-    fun askStreaming(context: Context, preferred: String, prompt: String, onChunk: (String) -> Unit): String {
-        val fastOrder = listOf("Groq", "Gemini", "OpenAI", "Grok", "OpenRouter", "Claude")
-        val order = if (preferred == "Auto") fastOrder else listOf(preferred) + fastOrder.filter { it != preferred }
+    fun askStreaming(context: Context, preferred: String, prompt: String, attachments: List<AiAttachment> = emptyList(), onChunk: (String) -> Unit): String {
+        val fastOrder = if (attachments.isNotEmpty()) listOf("Gemini") else listOf("Groq", "Gemini", "OpenAI", "Grok", "OpenRouter", "Claude")
+        val order = if (preferred == "Auto" || attachments.isNotEmpty()) fastOrder else listOf(preferred) + fastOrder.filter { it != preferred }
         val errors = mutableListOf<String>()
         for (provider in order) {
             val key = KeyVault.read(context, provider)
             if (key.isBlank()) continue
-            val received = StringBuilder()
-            try {
-                streamProvider(provider, key, prompt) { piece ->
-                    received.append(piece)
-                    onChunk(piece)
+            var attempt = 0
+            while (true) {
+                val received = StringBuilder()
+                try {
+                    streamProvider(provider, key, prompt, attachments) { piece ->
+                        received.append(piece)
+                        onChunk(piece)
+                    }
+                    if (received.isNotEmpty()) return received.toString()
+                    throw IllegalStateException("খালি উত্তর এসেছে")
+                } catch (e: Exception) {
+                    if (received.isNotEmpty()) throw IllegalStateException("স্ট্রিম মাঝপথে বন্ধ হয়েছে: ${e.message ?: "সংযোগ সমস্যা"}")
+                    val canRetry = attempt == 0 && NexusRecovery.isAutoRetryEnabled(context) &&
+                        NexusRecovery.isTransientNetworkFailure(e)
+                    if (canRetry) {
+                        try { Thread.sleep(NexusRecovery.retryDelayMillis(attempt)) } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw IllegalStateException("অনুরোধ বাতিল করা হয়েছে।")
+                        }
+                        attempt++
+                        continue
+                    }
+                    errors.add("$provider: ${e.message ?: "সংযোগ ব্যর্থ"}")
+                    break
                 }
-                if (received.isNotEmpty()) return received.toString()
-                throw IllegalStateException("খালি উত্তর এসেছে")
-            } catch (e: Exception) {
-                if (received.isNotEmpty()) throw IllegalStateException("স্ট্রিম মাঝপথে বন্ধ হয়েছে: ${e.message ?: "সংযোগ সমস্যা"}")
-                errors.add("$provider: ${e.message ?: "সংযোগ ব্যর্থ"}")
             }
         }
         if (errors.isEmpty()) throw IllegalStateException("Settings-এ অন্তত একটি Provider-এর API Key যোগ করো।")
         throw IllegalStateException("কোনো AI Provider উত্তর দিতে পারেনি। " + errors.joinToString(" | ").take(900))
     }
 
-    private fun streamProvider(provider: String, key: String, prompt: String, onChunk: (String) -> Unit) {
+    // Only rotate models for API/model availability errors. Network failures should
+    // move to the next provider immediately instead of waiting through every model.
+    private fun shouldTryAlternateModel(error: Exception): Boolean {
+        val message = (error.message ?: "").lowercase()
+        return message.contains("404") ||
+            message.contains("429") ||
+            message.contains("rate limit") ||
+            message.contains("quota") ||
+            message.contains("resource_exhausted") ||
+            (message.contains("model") && (
+                message.contains("not found") ||
+                message.contains("not supported") ||
+                message.contains("unavailable") ||
+                message.contains("does not exist") ||
+                message.contains("invalid")
+            ))
+    }
+
+    private fun streamProvider(provider: String, key: String, prompt: String, attachments: List<AiAttachment> = emptyList(), onChunk: (String) -> Unit) {
         when (provider) {
             "Gemini" -> {
                 val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash-lite")
@@ -106,13 +140,15 @@ object AiClient {
                 for (model in models) {
                   var emitted = false
                   try {
-                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                    val parts = JSONArray().put(JSONObject().put("text", prompt))
+                    attachments.forEach { file -> parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", file.mimeType).put("data", Base64.encodeToString(file.data, Base64.NO_WRAP)))) }
+                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                     streamSse(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$key"), body, emptyMap(), { piece -> emitted = true; onChunk(piece) }) { json ->
                         val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
                         buildString { for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
                     }
                     return
-                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted || !shouldTryAlternateModel(e)) throw e; last = e.message ?: last }
                 }
                 throw IllegalStateException(last)
             }
@@ -129,7 +165,7 @@ object AiClient {
                         if (json.optString("type") == "content_block_delta") json.optJSONObject("delta")?.optString("text").orEmpty() else ""
                     }
                     return
-                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted || !shouldTryAlternateModel(e)) throw e; last = e.message ?: last }
                 }
                 throw IllegalStateException(last)
             }
@@ -163,7 +199,7 @@ object AiClient {
                         json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
                     }
                     return
-                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted || !shouldTryAlternateModel(e)) throw e; last = e.message ?: last }
                 }
                 throw IllegalStateException(last)
             }
