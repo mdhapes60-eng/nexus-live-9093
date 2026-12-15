@@ -8,11 +8,18 @@ object NexusProjectAiGenerator {
         val provider = context.getSharedPreferences("nexus_settings", Context.MODE_PRIVATE).getString("provider", "Auto") ?: "Auto"
         val platformRules = when (spec.kind) {
             NexusProjectKind.ANDROID_APP -> """
-                Android project: Gradle Kotlin DSL, Android Gradle Plugin compatible with Gradle 8.9,
-                Kotlin 2.0.21, compileSdk 35, minSdk 23, Java 17. Include settings.gradle.kts,
-                root build.gradle.kts, gradle.properties, app/build.gradle.kts,
-                app/src/main/AndroidManifest.xml, a complete MainActivity.kt and
-                .github/workflows/android.yml that runs gradle assembleDebug and uploads
+                Android project: Gradle Kotlin DSL, Android Gradle Plugin 8.7.3,
+                Kotlin 2.0.21, compileSdk 35, minSdk 23, Java 17.
+                REQUIRED EXACT PATHS (these exact strings are mandatory):
+                settings.gradle.kts
+                build.gradle.kts
+                gradle.properties
+                app/build.gradle.kts
+                app/src/main/AndroidManifest.xml
+                app/src/main/java/com/nexus/generated/MainActivity.kt
+                .github/workflows/android.yml
+                MainActivity.kt MUST contain package com.nexus.generated.
+                Workflow must run gradle assembleDebug and upload
                 app/build/outputs/apk/debug/app-debug.apk as artifact nexus-test-apk.
                 Keep dependencies minimal and code compilable. No secrets in source.
             """.trimIndent()
@@ -64,27 +71,54 @@ object NexusProjectAiGenerator {
         if (array.length() !in 1..30) throw IllegalStateException("AI সর্বোচ্চ ৩০টি ফাইল তৈরি করতে পারবে।")
         val files = (0 until array.length()).map { i ->
             val item = array.optJSONObject(i) ?: throw IllegalStateException("AI-এর ফাইল #${i + 1} সঠিক JSON নয়।")
-            NexusGeneratedFile(item.optString("path"), item.optString("content"))
-        }
-        val invalid = NexusProjectLifecycle.validateGeneratedFiles(files)
-        if (invalid != null) throw IllegalStateException("AI source যাচাই ব্যর্থ: $invalid")
-        val required = when (spec.kind) {
-            NexusProjectKind.ANDROID_APP -> listOf("settings.gradle.kts", "build.gradle.kts", "app/build.gradle.kts", "app/src/main/AndroidManifest.xml", "app/src/main/java/com/nexus/generated/MainActivity.kt")
-            NexusProjectKind.WEBSITE -> listOf("index.html", "style.css", "app.js")
-            NexusProjectKind.GODOT_GAME -> listOf("project.godot", "Main.tscn", "main.gd")
-        }
-        val paths = files.map { it.path }.toSet()
-        val missing = required.filterNot { it in paths }
-        if (missing.isNotEmpty()) throw IllegalStateException("AI source-এ প্রয়োজনীয় ফাইল নেই: ${missing.joinToString()}")
+            NexusGeneratedFile(item.optString("path").replace('\\\\', '/').trimStart('/'), item.optString("content"))
+        }.toMutableList()
+
         if (spec.kind == NexusProjectKind.ANDROID_APP) {
-            val workflow = NexusProjectScaffold.starterFiles(spec).firstOrNull { it.path == ".github/workflows/android.yml" }
-            if (workflow != null) {
-                val stableFiles = files.filterNot { it.path == ".github/workflows/android.yml" } + workflow
-                val err = NexusProjectLifecycle.validateGeneratedFiles(stableFiles)
-                if (err != null) throw IllegalStateException(err)
-                return stableFiles
+            val requiredMain = "app/src/main/java/com/nexus/generated/MainActivity.kt"
+            val mainIndex = files.indexOfFirst { it.path == requiredMain }
+            if (mainIndex < 0) {
+                val alternate = files.indexOfFirst {
+                    it.path.substringAfterLast('/') == "MainActivity.kt" &&
+                        it.path.startsWith("app/src/main/java/")
+                }
+                if (alternate >= 0) {
+                    files[alternate] = files[alternate].copy(path = requiredMain)
+                }
             }
+            // Supply only missing build-critical files from a known-good minimal Android scaffold.
+            val scaffold = NexusProjectScaffold.starterFiles(spec)
+            val required = listOf(
+                "settings.gradle.kts", "build.gradle.kts", "gradle.properties",
+                "app/build.gradle.kts", "app/src/main/AndroidManifest.xml", requiredMain,
+                ".github/workflows/android.yml", "README.md"
+            )
+            val existing = files.map { it.path }.toMutableSet()
+            required.forEach { path ->
+                if (path !in existing) {
+                    val fallback = scaffold.firstOrNull { it.path == path }
+                        ?: throw IllegalStateException("NEXUS scaffold-এ প্রয়োজনীয় ফাইল পাওয়া যায়নি: $path")
+                    files.add(fallback)
+                    existing.add(path)
+                }
+            }
+            // Always use the verified NEXUS workflow so artifact naming matches the downloader.
+            val workflow = scaffold.first { it.path == ".github/workflows/android.yml" }
+            files.removeAll { it.path == workflow.path }
+            files.add(workflow)
+        } else {
+            val invalid = NexusProjectLifecycle.validateGeneratedFiles(files)
+            if (invalid != null) throw IllegalStateException("AI source যাচাই ব্যর্থ: $invalid")
+            val required = if (spec.kind == NexusProjectKind.WEBSITE)
+                listOf("index.html", "style.css", "app.js")
+            else listOf("project.godot", "Main.tscn", "main.gd")
+            val missing = required.filterNot { path -> files.any { it.path == path } }
+            if (missing.isNotEmpty()) throw IllegalStateException("AI source-এ প্রয়োজনীয় ফাইল নেই: ${missing.joinToString()}")
         }
-        return files
+        val result = files.distinctBy { it.path }
+        val invalid = NexusProjectLifecycle.validateGeneratedFiles(result)
+        if (invalid != null) throw IllegalStateException("AI source যাচাই ব্যর্থ: $invalid")
+        onProgress("Source যাচাই সম্পন্ন • ${result.size}টি ফাইল প্রস্তুত")
+        return result
     }
 }
