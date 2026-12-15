@@ -37,7 +37,8 @@ fun ProjectBuilderScreen(
     context: Context,
     initialKind: NexusProjectKind = NexusProjectKind.ANDROID_APP,
     initialDescription: String = "",
-    onArtifactReady: (File) -> Unit = {}
+    onArtifactReady: (File) -> Unit = {},
+    onWebsitePreviewReady: (File) -> Unit = {}
 ) {
     var name by remember { mutableStateOf("") }
     var description by remember(initialDescription) { mutableStateOf(initialDescription) }
@@ -51,6 +52,7 @@ fun ProjectBuilderScreen(
     var iconBytes by remember { mutableStateOf<ByteArray?>(null) }
     var iconName by remember { mutableStateOf("") }
     var apkFile by remember { mutableStateOf<File?>(null) }
+    var websitePreviewFile by remember { mutableStateOf<File?>(null) }
     val scope = rememberCoroutineScope()
     val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -92,10 +94,28 @@ fun ProjectBuilderScreen(
                 val generated = withContext(Dispatchers.IO) { NexusProjectAiGenerator.generate(context, draft) }
                 val invalidFiles = NexusProjectLifecycle.validateGeneratedFiles(generated)
                 if (invalidFiles != null) throw IllegalStateException(invalidFiles)
+                if (draft.kind == NexusProjectKind.WEBSITE) {
+                    val previewIndex = withContext(Dispatchers.IO) {
+                        val base = File(context.filesDir, "nexus-previews/${draft.id}-v${draft.version}").apply { mkdirs() }.canonicalFile
+                        generated.forEach { source ->
+                            val target = File(base, source.path).canonicalFile
+                            require(target.path.startsWith(base.path + File.separator)) { "Preview path নিরাপদ নয়।" }
+                            target.parentFile?.mkdirs()
+                            target.writeText(source.content, Charsets.UTF_8)
+                        }
+                        File(base, "index.html")
+                    }
+                    if (!previewIndex.isFile) throw IllegalStateException("Website index.html পাওয়া যায়নি।")
+                    websitePreviewFile = previewIndex
+                    context.getSharedPreferences("nexus_project_preview", Context.MODE_PRIVATE).edit()
+                        .putString("path", previewIndex.absolutePath).putString("name", draft.name).apply()
+                    onWebsitePreviewReady(previewIndex)
+                }
                 files = generated
                 spec = draft.copy(stage = NexusBuildStage.GENERATING)
                 NexusProjectLifecycle.saveSnapshot(context, spec!!)
-                status = "AI ${generated.size}টি source file তৈরি করেছে। এখন GitHub-এ পাঠানোর জন্য প্রস্তুত।"
+                status = if (draft.kind == NexusProjectKind.WEBSITE) "AI ${generated.size}টি source file তৈরি করেছে। Local preview প্রস্তুত; GitHub-এ পাঠাতে পারো।"
+                    else "AI ${generated.size}টি source file তৈরি করেছে। এখন GitHub-এ পাঠানোর জন্য প্রস্তুত।"
             } catch (e: Exception) {
                 spec = draft.copy(stage = NexusBuildStage.FAILED)
                 NexusProjectLifecycle.saveSnapshot(context, spec!!)
@@ -235,6 +255,12 @@ fun ProjectBuilderScreen(
                             Spacer(Modifier.height(8.dp))
                             Text("Test APK: ${file.name} • ${file.length() / 1024 / 1024} MB", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold)
                             Text("পরীক্ষার জন্য প্রস্তুত। এটি Final Release নয়।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
+                        }
+                        websitePreviewFile?.let { preview ->
+                            Spacer(Modifier.height(8.dp))
+                            Text("Website Local Preview প্রস্তুত", color = Color(0xFFB99AFF), fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", preview.absolutePath)) })
+                            Text("এটি ফোনের ভিতরের preview; এখনো public hosting নয়।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
                         }
                         if (spec!!.stage == NexusBuildStage.TEST_READY) {
                             OutlinedTextField(value = feedback, onValueChange = { feedback = it }, modifier = Modifier.fillMaxWidth(), label = { Text("পরীক্ষার Feedback") }, minLines = 2)
