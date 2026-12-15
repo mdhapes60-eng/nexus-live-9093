@@ -47,6 +47,8 @@ class NexusHandsFreeService : Service() {
     private val pendingVoiceJobs = AtomicInteger(0)
     @Volatile private var listening = false
     @Volatile private var recognizerRetryCount = 0
+    @Volatile private var recognizerGeneration = 0
+    @Volatile private var recognizerRecoveryPending = false
     @Volatile private var voiceGeneration = 0
     private var destroyed = false
 
@@ -98,11 +100,19 @@ class NexusHandsFreeService : Service() {
 
     private fun createRecognizer() {
         if (destroyed) return
+        val generation = ++recognizerGeneration
+        recognizerRecoveryPending = false
         try {
-            recognizer?.destroy()
+            try { recognizer?.cancel() } catch (_: Exception) {}
+            try { recognizer?.destroy() } catch (_: Exception) {}
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { speech ->
                 speech.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: android.os.Bundle?) { recognizerRetryCount = 0 }
+                    override fun onReadyForSpeech(params: android.os.Bundle?) {
+                        if (generation == recognizerGeneration) {
+                            recognizerRetryCount = 0
+                            recognizerRecoveryPending = false
+                        }
+                    }
                     override fun onBeginningOfSpeech() {
                         // Wait for a transcript before interrupting; speech-start can be speaker echo.
                     }
@@ -110,21 +120,29 @@ class NexusHandsFreeService : Service() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
+                        if (generation != recognizerGeneration) return
                         listening = false
-                        if (!destroyed && !processing) {
-                            // SpeechRecognizer instances can become stale after repeated no-match,
-                            // timeout, network or service errors. Recreate instead of reusing a dead client.
+                        if (!destroyed && !processing && !recognizerRecoveryPending) {
+                            // Ignore callbacks from replaced recognizers and schedule only one recovery.
                             val delay = (500L shl recognizerRetryCount.coerceAtMost(3)).coerceAtMost(5000L)
                             recognizerRetryCount = (recognizerRetryCount + 1).coerceAtMost(4)
-                            main.postDelayed({ if (!destroyed && !processing) createRecognizer() }, delay)
+                            recognizerRecoveryPending = true
+                            main.postDelayed({
+                                if (!destroyed && !processing && generation == recognizerGeneration && recognizerRecoveryPending) {
+                                    recognizerRecoveryPending = false
+                                    createRecognizer()
+                                }
+                            }, delay)
                         }
                     }
                     override fun onResults(results: android.os.Bundle?) {
+                        if (generation != recognizerGeneration) return
                         listening = false
                         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                         handleRecognized(phrase)
                     }
                     override fun onPartialResults(partialResults: android.os.Bundle?) {
+                        if (generation != recognizerGeneration) return
                         val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         val heard = partial.trim()
                         val echo = lastReply.isNotBlank() &&
@@ -139,8 +157,16 @@ class NexusHandsFreeService : Service() {
             }
             startListening()
         } catch (_: Exception) {
-            updateNotification("মাইক চালু হয়নি • অ্যাপ খুলে আবার চালু করো")
-            main.postDelayed({ if (!destroyed) createRecognizer() }, 2500)
+            listening = false
+            if (!recognizerRecoveryPending) {
+                recognizerRecoveryPending = true
+                main.postDelayed({
+                    if (!destroyed && generation == recognizerGeneration && recognizerRecoveryPending) {
+                        recognizerRecoveryPending = false
+                        createRecognizer()
+                    }
+                }, 2500)
+            }
         }
     }
 
@@ -381,6 +407,8 @@ class NexusHandsFreeService : Service() {
     }
     override fun onDestroy() {
         destroyed = true
+        recognizerGeneration++
+        recognizerRecoveryPending = false
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ACTIVE, false).apply()
         main.removeCallbacksAndMessages(null)
         try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
