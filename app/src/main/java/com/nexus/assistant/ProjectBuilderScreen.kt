@@ -279,7 +279,7 @@ fun ProjectBuilderScreen(
                                 modifier = Modifier.clickable { context.startActivity(Intent(context, NexusWebsitePreviewActivity::class.java).putExtra("index_path", preview.absolutePath)) })
                             Text("এটি ফোনের ভিতরের preview; এখনো public hosting নয়।", color = Color(0xFFB8AEC9), fontSize = 11.sp)
                         }
-                        if (spec!!.stage == NexusBuildStage.TEST_READY) {
+                        if (spec!!.stage == NexusBuildStage.TEST_READY || (spec!!.kind == NexusProjectKind.WEBSITE && websitePreviewFile != null)) {
                             OutlinedTextField(value = feedback, onValueChange = { feedback = it }, modifier = Modifier.fillMaxWidth(), label = { Text("পরীক্ষার Feedback") }, minLines = 2)
                             Button(enabled = feedback.isNotBlank() && !busy, onClick = {
                                 val next = NexusProjectLifecycle.addFeedback(context, spec!!, feedback)
@@ -292,10 +292,12 @@ fun ProjectBuilderScreen(
                                 feedback = ""; files = emptyList(); apkFile = null
                                 status = "Feedback সংরক্ষিত। Version ${spec!!.version}-এর জন্য নতুন AI source তৈরি করো।"
                             }, modifier = Modifier.fillMaxWidth()) { Text("Feedback পাঠাও • নতুন Test Version") }
-                            OutlinedButton(enabled = !busy, onClick = {
-                                spec = NexusProjectLifecycle.requestFinalBuild(context, spec!!)
-                                status = "Final Build অনুরোধ সংরক্ষিত হয়েছে। Release signing ও release workflow এখনো আলাদা কাজ।"
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Final Build অনুরোধ") }
+                            if (spec!!.stage == NexusBuildStage.TEST_READY) {
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    spec = NexusProjectLifecycle.requestFinalBuild(context, spec!!)
+                                    status = "Final Build অনুরোধ সংরক্ষিত হয়েছে। Release signing ও release workflow এখনো আলাদা কাজ।"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Final Build অনুরোধ") }
+                            }
                         }
                     }
                 }
