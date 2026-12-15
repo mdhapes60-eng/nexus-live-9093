@@ -353,17 +353,52 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    if(saved)Text("API Keys Android Keystore দিয়ে এনক্রিপ্ট করে সংরক্ষণ করা হয়েছে।",color=Color(0xFF8FE0B0),fontSize=12.sp)
    Text("সমর্থিত সংযোগ: Gemini, Groq, OpenAI, Claude, Grok ও OpenRouter। প্রতিটি Provider-এর নিজস্ব API Key ও অনুমতি প্রয়োজন।",color=Muted,fontSize=11.sp)
   }}
+  item{RecoveryAndIntegrationCard(context)}
   item{GitHubSettingsCard(context)}
   item{SettingRow("Model Selection & Fallback","মডেল তালিকা API থেকে খোঁজা, বিকল্প মডেল ও Provider fallback")}
-  item{SettingRow("Voice & Wake Word","Hey Nexus, voice selection and live mode — পরবর্তী ধাপ")}
-  item{SettingRow("Phone Control & Permissions","Accessibility permission and safe service setup")}
+  item{SettingRow("Voice & Wake Word","Hands-free voice service আছে; নিরবচ্ছিন্ন Live Call ও wake-word reliability এখনো ডিভাইস টেস্ট ও উন্নয়নের পর্যায়ে।")}
+  item{SettingRow("Phone Control & Permissions","Accessibility ভিত্তি যুক্ত আছে; স্ক্রিন পড়া ও gesture control এখনো সক্রিয় নয়।")}
   item{PhoneControlCard(context)}
-  item{SettingRow("Creative Studio","Image, video, text and code tools — পরবর্তী ধাপ")}
-  item{SettingRow("APK Builder","চ্যাট থেকে অ্যাপ, গেম ও ওয়েব প্রজেক্ট তৈরি — Build Center প্রস্তুত হচ্ছে")}
-  item{SettingRow("Social Media Accounts","Authorized account connections — পরবর্তী ধাপ")}
+  item{SettingRow("Creative Studio","Image ও video generation-এর জন্য provider/API integration প্রয়োজন; এই build-এ পূর্ণ studio চালু নয়।")}
+  item{SettingRow("APK Builder","চ্যাটের ভেতরের Android APK, Website preview ও Godot source workflow বিদ্যমান।")}
+  item{SettingRow("Social Media Accounts","নিরাপদ account connection এখনো চালু নয়; কোনো social account-এ স্বয়ংক্রিয় প্রবেশ করা হয় না।")}
  }
 }
 
+
+
+@Composable private fun RecoveryAndIntegrationCard(context: Context) {
+ val providers = AiClient.providers.filter { it != "Auto" }
+ val configured = providers.filter { KeyVault.read(context, it).isNotBlank() }
+ var autoRetry by remember { mutableStateOf(NexusRecovery.isAutoRetryEnabled(context)) }
+ var online by remember { mutableStateOf(NexusRecovery.hasValidatedInternet(context)) }
+ Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp).background(Panel,RoundedCornerShape(18.dp)).padding(16.dp)) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Icon(Icons.Default.Hub,null,tint=Violet,modifier=Modifier.size(25.dp))
+   Spacer(Modifier.width(10.dp))
+   Column(Modifier.weight(1f)) {
+    Text("UNIVERSAL INTEGRATION HUB",color=Violet,fontWeight=FontWeight.Bold)
+    Text("${configured.size}/${providers.size} AI provider key সংযুক্ত",color=Muted,fontSize=11.sp)
+   }
+   Text(if(online)"ONLINE" else "OFFLINE",color=if(online)Color(0xFF8FE0B0) else Color(0xFFFFB080),fontSize=10.sp,fontWeight=FontWeight.Bold)
+  }
+  Spacer(Modifier.height(8.dp))
+  Text("চালু Provider: ${configured.joinToString().ifBlank { "এখনো কোনো API Key নেই" }}",color=Color.White,fontSize=12.sp)
+  Text("এই Hub বর্তমানে AI provider key ও fallback নির্বাচন সামলায়। তৃতীয় পক্ষের অ্যাপ/সোশ্যাল অ্যাকাউন্টের সংযোগ আলাদা API ও অনুমতি ছাড়া সক্রিয় নয়।",color=Muted,fontSize=10.sp)
+  Divider(color=Color(0xFF352A49),modifier=Modifier.padding(vertical=10.dp))
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Column(Modifier.weight(1f)) {
+    Text("OFFLINE RECOVERY",color=Violet,fontWeight=FontWeight.Bold)
+    Text("কোনো token না পাঠিয়ে নেটওয়ার্ক অবস্থা যাচাই; transient error হলে একবার retry।",color=Muted,fontSize=10.sp)
+   }
+   Switch(checked=autoRetry,onCheckedChange={autoRetry=it;NexusRecovery.setAutoRetryEnabled(context,it)})
+  }
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Text(if(online)"ইন্টারনেট সংযোগ যাচাইকৃত" else "ইন্টারনেট যাচাই হয়নি",color=Muted,fontSize=11.sp,modifier=Modifier.weight(1f))
+   TextButton(onClick={online=NexusRecovery.hasValidatedInternet(context)}) { Text("আবার যাচাই",color=Violet) }
+  }
+ }
+}
 
 @Composable private fun GitHubSettingsCard(context: Context) {
  val prefs=context.getSharedPreferences("nexus_github",0)
