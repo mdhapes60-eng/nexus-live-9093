@@ -164,7 +164,7 @@ fun ProjectBuilderScreen(
                 updated = NexusProjectLifecycle.updateStage(context, updated, NexusBuildStage.BUILDING)
                 spec = updated
                 var completedRun: org.json.JSONObject? = null
-                for (attempt in 0 until 20) {
+                for (attempt in 0 until 45) {
                     val run = withContext(Dispatchers.IO) {
                         GitHubTokenClient.latestWorkflowRunAny(token, uploadResult.first, uploadResult.second)
                     }
@@ -247,9 +247,9 @@ fun ProjectBuilderScreen(
                         Spacer(Modifier.height(8.dp))
                         Text("AI Project Files (${files.size})", color = Color.White, fontWeight = FontWeight.SemiBold)
                         files.forEach { file -> Text("• ${file.path}", color = Color(0xFFB8AEC9), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)) }
-                        if (files.isNotEmpty() && spec!!.stage == NexusBuildStage.GENERATING) {
+                        if (files.isNotEmpty() && spec!!.stage in setOf(NexusBuildStage.GENERATING, NexusBuildStage.FAILED)) {
                             Spacer(Modifier.height(10.dp))
-                            Button(enabled = !busy, onClick = { uploadAndBuild() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7046B8))) { Text("GitHub-এ পাঠাও ও Test Build করো") }
+                            Button(enabled = !busy, onClick = { uploadAndBuild() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7046B8))) { Text(if (spec!!.kind == NexusProjectKind.ANDROID_APP) "GitHub-এ পাঠাও ও Test Build করো" else "GitHub-এ source upload করো") }
                         }
                         apkFile?.let { file ->
                             Spacer(Modifier.height(8.dp))
