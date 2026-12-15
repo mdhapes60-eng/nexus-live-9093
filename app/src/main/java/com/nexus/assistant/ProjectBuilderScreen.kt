@@ -103,6 +103,13 @@ fun ProjectBuilderScreen(
                             target.parentFile?.mkdirs()
                             target.writeText(source.content, Charsets.UTF_8)
                         }
+                        iconBytes?.let { bytes ->
+                            val icon = File(base, "assets/project-icon.png")
+                            icon.parentFile?.mkdirs()
+                            icon.writeBytes(bytes)
+                            val html = File(base, "index.html")
+                            if (html.isFile) html.writeText(html.readText().replace("<head>", """<head><link rel="icon" href="assets/project-icon.png">"""), Charsets.UTF_8)
+                        }
                         File(base, "index.html")
                     }
                     if (!previewIndex.isFile) throw IllegalStateException("Website index.html পাওয়া যায়নি।")
