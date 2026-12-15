@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 
 object NexusProjectAiGenerator {
-    fun generate(context: Context, spec: NexusProjectSpec, onProgress: (String) -> Unit = {}): List<NexusGeneratedFile> {
+    fun generate(context: Context, spec: NexusProjectSpec, previousFiles: List<NexusGeneratedFile> = emptyList(), onProgress: (String) -> Unit = {}): List<NexusGeneratedFile> {
         val provider = context.getSharedPreferences("nexus_settings", Context.MODE_PRIVATE).getString("provider", "Auto") ?: "Auto"
         val platformRules = when (spec.kind) {
             NexusProjectKind.ANDROID_APP -> """
@@ -34,18 +34,35 @@ object NexusProjectAiGenerator {
                 Do not claim an Android APK can be exported without Godot export templates.
             """.trimIndent()
         }
+        val previousProjectContext = if (previousFiles.isEmpty()) "এটি নতুন project; আগের source নেই।" else buildString {
+            append("এটি আগের চলমান project-এর নতুন version। আগের feature, design, working interactions ও file structure অকারণে বাদ দেবে না। User-এর নতুন নির্দেশনা অনুযায়ী প্রয়োজনীয় পরিবর্তন করে সব প্রয়োজনীয় file-এর সম্পূর্ণ updated source ফেরত দেবে.\\n")
+            var remaining = 52000
+            previousFiles.take(16).forEach { file ->
+                if (remaining > 0) {
+                    val content = file.content.take(remaining.coerceAtMost(9000))
+                    append("\\n--- EXISTING FILE: " + file.path + " ---\\n")
+                    append(content)
+                    append("\\n--- END FILE ---\\n")
+                    remaining -= content.length
+                }
+            }
+        }
         val prompt = """
-            You are NEXUS, a senior software engineer. Generate the actual first usable source
-            version for this project. Return ONLY valid JSON in this exact shape:
+            You are NEXUS, a senior software engineer. Generate the actual usable source
+            version for this project. If previous source is provided, update that same project,
+            preserve its existing working features and return complete updated files. Return ONLY valid JSON in this exact shape:
             {"files":[{"path":"relative/path","content":"complete file text"}]}
             Project name: ${spec.name}
             Project type: ${spec.kind.label}
             User requirements:
             ${spec.description}
+            Existing project source and revision rules:
+            $previousProjectContext
             Technical requirements:
             $platformRules
             Quality rules:
             - Produce 5 to 14 complete files, not a plan, pseudo-code, TODOs or placeholder-only scaffold.
+            - For a revision, do not remove previously working features unless the user explicitly asks; return all required full files.
             - Every file must contain its full source. Keep each file below 45,000 characters.
             - Paths must be relative, unique, case-insensitive unique, and contain no .. segments.
             - Do not include API keys, passwords, tokens, signing credentials or private user data.
