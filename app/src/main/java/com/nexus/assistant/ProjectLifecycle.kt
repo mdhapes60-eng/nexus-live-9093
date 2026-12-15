@@ -23,7 +23,7 @@ object NexusProjectLifecycle {
         if (files.size > 250) return "একটি প্রজেক্টে সর্বোচ্চ ২৫০টি ফাইল রাখা যাবে।"
         val seen = HashSet<String>()
         for (file in files) {
-            val path = file.path.replace('\\\\', '/')
+            val path = file.path.replace('\\', '/')
             if (path.isBlank() || path.startsWith("/") || path.split("/").any { it.isBlank() || it == "." || it == ".." }) {
                 return "নিরাপদ নয় এমন ফাইল path পাওয়া গেছে: ${file.path}"
             }
