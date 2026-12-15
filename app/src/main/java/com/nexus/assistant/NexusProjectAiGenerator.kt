@@ -28,6 +28,12 @@ object NexusProjectAiGenerator {
                 app.js and README.md. Use accessible semantic HTML, mobile layout and
                 functional interactions. Do not claim it is deployed.
             """.trimIndent()
+            NexusProjectKind.HTML_GAME -> """
+                Create a complete playable HTML5 mobile game with index.html, style.css,
+                app.js and README.md. Use Canvas or DOM rendering, touch controls, responsive
+                full-screen layout, clear start/restart flow, score/state and polished effects.
+                The project will be packaged into an Android APK using an offline WebView wrapper.
+            """.trimIndent()
             NexusProjectKind.GODOT_GAME -> """
                 Create a Godot 4 project with project.godot, Main.tscn, main.gd and README.md.
                 Use GDScript 2, valid scene references and mobile-friendly controls where relevant.
@@ -126,9 +132,10 @@ object NexusProjectAiGenerator {
         } else {
             val invalid = NexusProjectLifecycle.validateGeneratedFiles(files)
             if (invalid != null) throw IllegalStateException("AI source যাচাই ব্যর্থ: $invalid")
-            val required = if (spec.kind == NexusProjectKind.WEBSITE)
-                listOf("index.html", "style.css", "app.js")
-            else listOf("project.godot", "Main.tscn", "main.gd")
+            val required = when (spec.kind) {
+                NexusProjectKind.WEBSITE, NexusProjectKind.HTML_GAME -> listOf("index.html", "style.css", "app.js")
+                else -> listOf("project.godot", "Main.tscn", "main.gd")
+            }
             val missing = required.filterNot { path -> files.any { it.path == path } }
             if (missing.isNotEmpty()) throw IllegalStateException("AI source-এ প্রয়োজনীয় ফাইল নেই: ${missing.joinToString()}")
         }
