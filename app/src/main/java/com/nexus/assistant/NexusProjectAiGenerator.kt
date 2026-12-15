@@ -48,7 +48,15 @@ object NexusProjectAiGenerator {
             - Escape JSON strings correctly. Do not wrap the JSON in Markdown fences.
         """.trimIndent()
         onProgress("AI ${if (provider == "Auto") "Auto" else provider} দিয়ে source code তৈরি করছে…")
-        val response = AiClient.askStreaming(context, provider, prompt) { }
+        var receivedCharacters = 0
+        var nextProgressMark = 1200
+        val response = AiClient.askStreaming(context, provider, prompt) { piece ->
+            receivedCharacters += piece.length
+            if (receivedCharacters >= nextProgressMark) {
+                onProgress("AI source response আসছে… ${receivedCharacters / 1000} হাজার অক্ষর পাওয়া গেছে")
+                nextProgressMark += 1200
+            }
+        }
         val jsonText = response.trim().removePrefix("```json").removePrefix("```")
             .removeSuffix("```").trim()
         val root = JSONObject(jsonText)
