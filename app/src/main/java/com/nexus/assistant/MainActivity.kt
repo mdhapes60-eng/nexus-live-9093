@@ -53,7 +53,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  var activeChatId by remember{mutableStateOf(loadSessions(context).firstOrNull()?.id ?: newSession().id)}
  val tabs=listOf("Home","Chat","Voice","History","Settings","Build")
  MaterialTheme(colorScheme=darkColorScheme(background=Ink,surface=Panel,primary=Violet,onBackground=Color.White,onSurface=Color.White)){
-  Scaffold(containerColor=Ink,bottomBar={NavigationBar(containerColor=Panel){val icons=listOf(Icons.Default.Home,Icons.Default.Chat,Icons.Default.Mic,Icons.Default.History,Icons.Default.Settings)
+  Scaffold(containerColor=Ink,bottomBar={NavigationBar(containerColor=Panel){val icons=listOf(Icons.Default.Home,Icons.Default.Chat,Icons.Default.Mic,Icons.Default.History,Icons.Default.Settings,Icons.Default.Build)
    tabs.forEachIndexed{i,label->NavigationBarItem(selected=selected==i,onClick={selected=i},icon={Icon(icons[i],label)},label={Text(label,fontSize=10.sp)},colors=NavigationBarItemDefaults.colors(selectedIconColor=Violet,selectedTextColor=Color.White,indicatorColor=Violet.copy(alpha=.18f),unselectedIconColor=Muted))}}}){padding->
    Box(Modifier.fillMaxSize().padding(padding)){when(selected){0->HomeScreen({selected=1},{selected=2},{selected=5});1->ChatScreen(context,activeChatId){val s=newSession();val all=loadSessions(context).toMutableList();all.add(0,s);saveSessions(context,all);activeChatId=s.id};2->VoiceScreen(context);3->HistoryScreen(context){id->activeChatId=id;selected=1};4->SettingsScreen(context);else->ProjectBuilderScreen(context)}}
   }
