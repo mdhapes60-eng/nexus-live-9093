@@ -106,8 +106,24 @@ private fun saveSessions(c:Context,s:List<ChatSession>){val a=JSONArray();s.take
    }
    if(error.isNotBlank())item{Text(error,color=Color(0xFFFF8A8A),modifier=Modifier.padding(8.dp))}
   }
-  if(latestPreviewPath.isNotBlank() && File(latestPreviewPath).exists()) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp).background(Color(0xFF211638),RoundedCornerShape(14.dp)).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Website Preview প্রস্তুত",color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=12.sp);Text("ফোনে তৈরি করা local preview",color=Muted,fontSize=10.sp)};Button(onClick=onOpenPreview,colors=ButtonDefaults.buttonColors(containerColor=Violet),contentPadding=PaddingValues(horizontal=12.dp,vertical=7.dp)){Text("Preview",fontSize=11.sp)}}
-  if(latestApkPath.isNotBlank() && File(latestApkPath).exists()) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp).background(Color(0xFF211638),RoundedCornerShape(14.dp)).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("NEXUS Test Build প্রস্তুত",color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=12.sp);Text("APK ফাইল পাওয়া গেছে • ইনস্টল করে পরীক্ষা করো",color=Muted,fontSize=10.sp)};Button(onClick=onInstallLatest,colors=ButtonDefaults.buttonColors(containerColor=Violet),contentPadding=PaddingValues(horizontal=12.dp,vertical=7.dp)){Text("পরীক্ষা করো",fontSize=11.sp)}}\n  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){ FilterChip(selected=false,onClick={onBuildProject(NexusProjectKind.ANDROID_APP,draft.ifBlank{lines.lastOrNull{it.role=="user"}?.text.orEmpty()})},label={Text("APK তৈরি")}); FilterChip(selected=false,onClick={onBuildProject(NexusProjectKind.WEBSITE,draft.ifBlank{lines.lastOrNull{it.role=="user"}?.text.orEmpty()})},label={Text("Website তৈরি")}); FilterChip(selected=false,onClick={onBuildProject(NexusProjectKind.GODOT_GAME,draft.ifBlank{lines.lastOrNull{it.role=="user"}?.text.orEmpty()})},label={Text("Game তৈরি")}) }
+  if (latestPreviewPath.isNotBlank() && File(latestPreviewPath).exists()) {
+   Row(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=5.dp).background(Color(0xFF211638), RoundedCornerShape(14.dp)).padding(horizontal=12.dp, vertical=8.dp), verticalAlignment=Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+     Text("Website Preview প্রস্তুত", color=Color.White, fontWeight=FontWeight.SemiBold, fontSize=12.sp)
+     Text("ফোনে তৈরি করা local preview", color=Muted, fontSize=10.sp)
+    }
+    Button(onClick=onOpenPreview, colors=ButtonDefaults.buttonColors(containerColor=Violet), contentPadding=PaddingValues(horizontal=12.dp, vertical=7.dp)) { Text("Preview", fontSize=11.sp) }
+   }
+  }
+  if (latestApkPath.isNotBlank() && File(latestApkPath).exists()) {
+   Row(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=5.dp).background(Color(0xFF211638), RoundedCornerShape(14.dp)).padding(horizontal=12.dp, vertical=8.dp), verticalAlignment=Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+     Text("NEXUS Test Build প্রস্তুত", color=Color.White, fontWeight=FontWeight.SemiBold, fontSize=12.sp)
+     Text("APK ফাইল পাওয়া গেছে • ইনস্টল করে পরীক্ষা করো", color=Muted, fontSize=10.sp)
+    }
+    Button(onClick=onInstallLatest, colors=ButtonDefaults.buttonColors(containerColor=Violet), contentPadding=PaddingValues(horizontal=12.dp, vertical=7.dp)) { Text("পরীক্ষা করো", fontSize=11.sp) }
+   }
+  }
   if(attachments.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){attachments.forEachIndexed{index,file->AssistChip(onClick={attachments.removeAt(index)},label={Text(file.name,maxLines=1)},leadingIcon={Icon(Icons.Default.AttachFile,null)},trailingIcon={Icon(Icons.Default.Close,null)})}}
   Row(Modifier.fillMaxWidth().padding(10.dp).background(Panel,RoundedCornerShape(24.dp)).padding(7.dp),verticalAlignment=Alignment.CenterVertically){IconButton(enabled=!busy,onClick={attachmentPicker.launch(arrayOf("*/*"))}){Icon(Icons.Default.Add,"ছবি, ভিডিও বা ফাইল যোগ করো",tint=Violet)};OutlinedTextField(value=draft,onValueChange={draft=it},modifier=Modifier.weight(1f),placeholder={Text("এখানে লিখো…",color=Muted)},maxLines=4,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=Violet,unfocusedBorderColor=Color.Transparent,focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=Violet));if(busy)IconButton(onClick={AiClient.cancelCurrentStream();job?.cancel()}){Icon(Icons.Default.Stop,"Stop",tint=Color(0xFFFF8A8A))};IconButton(enabled=!busy&&(draft.isNotBlank()||attachments.isNotEmpty()),onClick={val p=draft.trim().ifBlank{"সংযুক্ত ফাইলগুলো দেখো এবং বুঝিয়ে দাও।"};val picked=attachments.toList();attachments.clear();draft="";generate(p,true,picked)}){Icon(Icons.Default.Send,"Send",tint=Violet)}}
  }
