@@ -98,7 +98,11 @@ fun ProjectBuilderScreen(
         status = "AI source generation শুরু হচ্ছে…"
         scope.launch {
             try {
-                val generated = withContext(Dispatchers.IO) { NexusProjectAiGenerator.generate(context, draft) }
+                val generated = withContext(Dispatchers.IO) {
+                    NexusProjectAiGenerator.generate(context, draft) { progress ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { status = progress }
+                    }
+                }
                 val invalidFiles = NexusProjectLifecycle.validateGeneratedFiles(generated)
                 if (invalidFiles != null) throw IllegalStateException(invalidFiles)
                 if (draft.kind == NexusProjectKind.WEBSITE) {
