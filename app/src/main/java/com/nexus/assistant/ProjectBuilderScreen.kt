@@ -26,10 +26,10 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 @Composable
-fun ProjectBuilderScreen(context: Context) {
+fun ProjectBuilderScreen(context: Context, initialKind: NexusProjectKind = NexusProjectKind.ANDROID_APP, initialDescription: String = "") {
     var name by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(NexusProjectKind.ANDROID_APP) }
+    var description by remember(initialDescription) { mutableStateOf(initialDescription) }
+    var kind by remember(initialKind) { mutableStateOf(initialKind) }
     var spec by remember { mutableStateOf<NexusProjectSpec?>(null) }
     var files by remember { mutableStateOf<List<NexusGeneratedFile>>(emptyList()) }
     var status by remember { mutableStateOf("প্রজেক্টের ধরন, নাম ও কাজের বিবরণ দিয়ে শুরু করো।") }
