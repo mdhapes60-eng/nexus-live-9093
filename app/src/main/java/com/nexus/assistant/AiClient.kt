@@ -100,6 +100,24 @@ object AiClient {
         throw IllegalStateException("কোনো AI Provider উত্তর দিতে পারেনি। " + errors.joinToString(" | ").take(900))
     }
 
+    // Only rotate models for API/model availability errors. Network failures should
+    // move to the next provider immediately instead of waiting through every model.
+    private fun shouldTryAlternateModel(error: Exception): Boolean {
+        val message = (error.message ?: "").lowercase()
+        return message.contains("404") ||
+            message.contains("429") ||
+            message.contains("rate limit") ||
+            message.contains("quota") ||
+            message.contains("resource_exhausted") ||
+            (message.contains("model") && (
+                message.contains("not found") ||
+                message.contains("not supported") ||
+                message.contains("unavailable") ||
+                message.contains("does not exist") ||
+                message.contains("invalid")
+            ))
+    }
+
     private fun streamProvider(provider: String, key: String, prompt: String, attachments: List<AiAttachment> = emptyList(), onChunk: (String) -> Unit) {
         when (provider) {
             "Gemini" -> {
@@ -116,7 +134,7 @@ object AiClient {
                         buildString { for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
                     }
                     return
-                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted || !shouldTryAlternateModel(e)) throw e; last = e.message ?: last }
                 }
                 throw IllegalStateException(last)
             }
@@ -133,7 +151,7 @@ object AiClient {
                         if (json.optString("type") == "content_block_delta") json.optJSONObject("delta")?.optString("text").orEmpty() else ""
                     }
                     return
-                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted || !shouldTryAlternateModel(e)) throw e; last = e.message ?: last }
                 }
                 throw IllegalStateException(last)
             }
@@ -167,7 +185,7 @@ object AiClient {
                         json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
                     }
                     return
-                  } catch (e: Exception) { if (emitted) throw e; last = e.message ?: last }
+                  } catch (e: Exception) { if (emitted || !shouldTryAlternateModel(e)) throw e; last = e.message ?: last }
                 }
                 throw IllegalStateException(last)
             }
