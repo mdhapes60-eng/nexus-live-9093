@@ -1,6 +1,8 @@
 package com.nexus.assistant
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,9 +59,15 @@ fun ProjectBuilderScreen(
                 if (bytes == null || bytes.isEmpty()) status = "আইকন ফাইল পড়া যায়নি।"
                 else if (bytes.size > 5 * 1024 * 1024) status = "আইকন ৫ MB-এর মধ্যে রাখো।"
                 else {
-                    iconBytes = bytes
+                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        ?: throw IllegalArgumentException("PNG, JPG বা WebP ছবি নির্বাচন করো।")
+                    val output = ByteArrayOutputStream()
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+                    val png = output.toByteArray()
+                    if (png.size > 5 * 1024 * 1024) throw IllegalArgumentException("PNG আইকন ৫ MB-এর বেশি; ছোট ছবি বেছে নাও।")
+                    iconBytes = png
                     iconName = uri.lastPathSegment?.substringAfterLast('/')?.take(50) ?: "project-icon"
-                    status = "প্রজেক্ট আইকন নির্বাচন করা হয়েছে।"
+                    status = "প্রজেক্ট আইকন PNG হিসেবে প্রস্তুত।"
                 }
             } catch (e: Exception) { status = "আইকন পড়া যায়নি: ${e.message}" }
         }
